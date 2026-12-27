@@ -1743,6 +1743,20 @@ TEST(a_batch_naming_an_app_just_published_reads_the_list_again) {
     CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("installed"));
 }
 
+// The second read of the list fails: the batch goes with the first at once,
+// not when its wait is over.
+TEST(a_batch_whose_second_read_fails_goes_with_the_first) {
+    App a;
+    addApps(a, kMine, {"a_ui"});
+    a.basecamp.decide = approvingAll;
+    a.manager.setBatchWaitTimeout(60 * 1000);
+    a.manager.load();
+    a.modules.failing << "getCatalog";
+    const auto answer = shellAsksBatch(a, kMine, {"new_ui", "a_ui"});
+    CHECK_SOON(answer->times == 1);
+    CHECK_EQ(answer->outcomeOf("new_ui"), QStringLiteral("not_listed"));
+    CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("installed"));
+}
 
 // A load that doesn't end: at the deadline it goes with the list there is.
 TEST(a_batch_goes_with_the_list_it_has_at_its_deadline) {

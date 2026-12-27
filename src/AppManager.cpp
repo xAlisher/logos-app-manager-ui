@@ -144,6 +144,9 @@ void AppManager::setModules(PackageModules* packages, InstallModules* installs, 
         emit loadingChanged();
         emit loadStateChanged();
         emit loadFailed(m_catalog->loadError());
+        // Nothing newer is coming: a batch that read the list again goes with
+        // the one there is.
+        takePendingBatches();
     });
     connect(m_catalog, &CatalogClient::repositoriesChanged, this, [this] {
         applyRepositories();
