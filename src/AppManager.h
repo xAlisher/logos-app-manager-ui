@@ -13,6 +13,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <utility>
 
 class QAbstractItemModel;
 
@@ -206,6 +207,11 @@ private:
     // install(), or without the open details' picks: the newest release and
     // what it brings, as Basecamp's link dialog showed them.
     bool startInstall(const QString& name, const QString& repositoryUrl, bool withPicks);
+    // The repository of the install of `name` that just ended, or "".
+    QString takeRequest(const QString& name);
+    // The installs asked of m_installer that haven't ended, {name, repository
+    // URL}, oldest first.
+    QList<std::pair<QString, QString>> m_requests;
 
     struct Batch {
         QStringList names;
@@ -232,6 +238,7 @@ private:
     bool batchListed(const QString& repositoryUrl, const QStringList& names) const;
     void beginBatch(const QString& repositoryUrl, const QStringList& names, Respond respond);
     void runBatch(const QString& repositoryUrl);
+    void runBatches();
     void takePendingBatches(bool deadline, quint64 serial = 0);
     QHash<QString, Batch> m_batches;
     QList<PendingBatch> m_pendingBatches;

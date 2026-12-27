@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace appmanager {
@@ -152,21 +153,22 @@ void AppManager::setModules(PackageModules* packages, InstallModules* installs, 
                 // Trusting a publisher comes with an install, which may then
                 // fail with nothing installed.
                 if (!m_detailsName.isEmpty()) readTrustedKeys();
+                const QString repositoryUrl = takeRequest(name);
                 emit finished(name, static_cast<int>(outcome), error);
-                // The batch it was part of goes on with the next.
-                for (auto it = m_batches.begin(); it != m_batches.end(); ++it) {
-                    if (it->current != name) continue;
-                    it->current.clear();
+                if (m_batches.isEmpty()) return;
+                const auto batch = m_batches.find(repositoryUrl);
+                if (batch != m_batches.end() && batch->current == name) {
+                    batch->current.clear();
                     const bool done = outcome == Installer::Outcome::Done;
                     const bool cancelled = outcome == Installer::Outcome::Cancelled;
-                    ++(done ? it->done : cancelled ? it->cancelled : it->failed);
-                    it->results << batchResult(name, done ? "installed" : cancelled ? "cancelled" : "failed",
-                                               error.left(kMaxResultError));
-                    const QString repositoryUrl = it.key();
-                    QTimer::singleShot(0, this, [this, repositoryUrl] { runBatch(repositoryUrl); });
+                    ++(done ? batch->done : cancelled ? batch->cancelled : batch->failed);
+                    batch->results << batchResult(name, done ? "installed" : cancelled ? "cancelled" : "failed",
+                                                  error.left(kMaxResultError));
                     emit batchesChanged();
-                    break;
                 }
+                // Its batch goes on with the next app, and another that waited
+                // for this install with its own.
+                QTimer::singleShot(0, this, &AppManager::runBatches);
             });
     connect(m_installer, &Installer::changeEnded, this, &AppManager::changeEnded);
     // A batch's line follows its app from downloading to installing.
@@ -391,29 +393,49 @@ bool AppManager::startInstall(const QString& name, const QString& repositoryUrl,
     const bool canInstall = installableHere(r);
     const InstallStatus own = installStatusOf(onDisk, installedVersion, installedHash, version, hash);
     const QVariantMap choices = withPicks ? choicesFor(name, repo) : QVariantMap();
+    // Installer::upgrade()'s mode, or none for an install.
+    std::optional<int> mode;
     switch (resolveRowAction(onDisk, canInstall, own, installedVersion, installedHash, version, hash)) {
     case RowAction::Install:
-        m_installer->install(name, version, repo, choices);
-        return true;
+        break;
     case RowAction::Upgrade:
-        m_installer->upgrade(name, version, 0, repo, choices);
-        return true;
+        mode = 0;
+        break;
     case RowAction::Downgrade:
-        m_installer->upgrade(name, version, 1, repo, choices);
-        return true;
+        mode = 1;
+        break;
     case RowAction::Reinstall:
-        m_installer->upgrade(name, version, 2, repo, choices);
-        return true;
+        mode = 2;
+        break;
     case RowAction::NoOp:
         // Current itself: an install brings what it is missing, what its
         // dependencies need, and what its details changed (changesPending()).
         if (!canInstall || (status == InstallStatus::Installed && !changesPending(name, repo)))
             return false;
-        m_installer->install(name, version, repo, choices);
-        return true;
+        break;
     default:
         return false;
     }
+    // Before it is asked: it may end at once.
+    if (!m_requests.contains(std::pair(name, repo))) m_requests.append({name, repo});
+    if (mode) m_installer->upgrade(name, version, *mode, repo, choices);
+    else m_installer->install(name, version, repo, choices);
+    return true;
+}
+
+QString AppManager::takeRequest(const QString& name)
+{
+    // The installer runs one request at a time, in the order asked, and says
+    // only the name of the one that ended. Two repositories can have an app of
+    // that name: the first asked is the one whose turn it was; one that ended
+    // while the installer is still busy was refused in the queue behind it.
+    int at = -1;
+    for (int i = 0; i < m_requests.size(); ++i) {
+        if (m_requests.at(i).first != name) continue;
+        at = i;
+        if (!m_installer->isBusy()) break;
+    }
+    return at < 0 ? QString() : m_requests.takeAt(at).second;
 }
 
 bool AppManager::openByName(const QString& name, bool andInstall, const QString& repositoryUrl)
@@ -583,6 +605,12 @@ void AppManager::beginBatch(const QString& repositoryUrl, const QStringList& nam
     runBatch(repositoryUrl);
 }
 
+void AppManager::runBatches()
+{
+    const QStringList repositories = m_batches.keys();
+    for (const QString& repositoryUrl : repositories) runBatch(repositoryUrl);
+}
+
 void AppManager::runBatch(const QString& repositoryUrl)
 {
     auto it = m_batches.find(repositoryUrl);
@@ -603,17 +631,34 @@ void AppManager::runBatch(const QString& repositoryUrl)
             it->results << batchResult(name, "unavailable");
             continue;
         }
-        if (isInstalledRow(r)) {
+        // Installed just now, the list may not have it on disk yet.
+        if (isInstalledRow(r) || m_progress->stage(name) == InstallStage::Installed) {
             ++it->done;
             it->results << batchResult(name, "installed_already");
             continue;
+        }
+        // Asked for already (the person's own click): how that ends is this
+        // batch's outcome too.
+        if (m_requests.contains(std::pair(name, repositoryUrl))) {
+            it->current = name;
+            emit batchesChanged();
+            return;
+        }
+        // On its way from another repository, or because another app needs it:
+        // looked at again once that ends (runBatches()).
+        const bool elsewhere = std::any_of(m_requests.cbegin(), m_requests.cend(),
+                                           [&name](const auto& request) { return request.first == name; });
+        if (elsewhere || m_progress->isInFlight(name)) {
+            --it->next;
+            emit batchesChanged();
+            return;
         }
         it->current = name;   // before it starts: its finished() may come at once
         if (startInstall(name, repositoryUrl, false)) {
             emit batchesChanged();
             return;
         }
-        // It can't be installed here (no build for this system, or busy).
+        // It can't be installed here: no build for this system.
         it->current.clear();
         ++it->failed;
         it->results << batchResult(name, "unavailable");

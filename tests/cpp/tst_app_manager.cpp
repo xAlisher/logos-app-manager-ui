@@ -1781,6 +1781,116 @@ TEST(a_batch_from_a_repository_turned_off_installs_nothing) {
     CHECK(a.changes().isEmpty());
 }
 
+// The person clicked Install on two of its apps before: one is downloading,
+// one is queued behind it. How those end is what the batch answers.
+TEST(a_batch_takes_the_outcome_of_an_app_already_installing) {
+    App a;
+    addApps(a, kMine, {"a_ui", "b_ui", "c_ui"});
+    a.modules.served.remove("b_ui@1.0.0");   // its download fails
+    a.basecamp.decide = approvingAll;
+    a.modules.downloadsWait = true;
+    a.manager.load();
+    CHECK(a.manager.install("a_ui", kMine));
+    CHECK(a.manager.install("b_ui", kMine));
+    const auto answer = shellAsksBatch(a, kMine, {"a_ui", "b_ui", "c_ui"});
+    CHECK_EQ(answer->times, 0);
+    CHECK_EQ(lineOf(a, kMine).value("current").toString(), QStringLiteral("a_ui"));
+    CHECK_EQ(lineOf(a, kMine).value("failed").toInt(), 0);
+    for (int i = 0; i < 3; ++i) {
+        CHECK_SOON(!a.modules.downloadAnswers.isEmpty());
+        a.modules.downloadAnswers.takeFirst()();
+    }
+    CHECK_SOON(answer->times == 1);
+    CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("installed"));
+    CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("failed"));
+    CHECK(!answer->errorOf("b_ui").isEmpty());
+    CHECK_EQ(answer->outcomeOf("c_ui"), QStringLiteral("installed"));
+    // Each asked about once.
+    CHECK_EQ(namesAsked(a), (QStringList{"a_ui", "b_ui", "c_ui"}));
+}
+
+// The app is on its way because another one needs it: no install of its own
+// ends, so the batch looks again when that one does.
+TEST(a_batch_waits_for_an_app_another_install_brings) {
+    for (const bool lands : {true, false}) {
+        App a;
+        addApps(a, kMine, {"a_ui", "z_ui"});
+        if (!lands) a.modules.served.remove("z_ui@1.0.0");
+        a.modules.downloadsWait = true;
+        // As it is by default: a finished install says so for a while.
+        a.manager.setClearDelay(1500);
+        a.manager.load();
+        CHECK(a.manager.install("z_ui", kMine));
+        a.basecamp.waiting.takeFirst()(fakes::approve(
+            {{"plan", QVariantList{fakes::release(kMine, "a_ui", "1.0.0", "A"),
+                                   fakes::release(kMine, "z_ui", "1.0.0", "Z")}}}));
+        const auto answer = shellAsksBatch(a, kMine, {"a_ui"});
+        CHECK_EQ(answer->times, 0);
+        CHECK_EQ(lineOf(a, kMine).value("state").toString(), QStringLiteral("installing"));
+        a.basecamp.decide = approvingAll;
+        a.modules.downloadsWait = false;
+        a.modules.downloadAnswers.takeFirst()();
+        CHECK_SOON(answer->times == 1);
+        // It landed with the other; or that one failed, and it is asked for itself.
+        CHECK_EQ(answer->outcomeOf("a_ui"), lands ? QStringLiteral("installed_already") : QStringLiteral("installed"));
+        CHECK_EQ(namesAsked(a), lands ? QStringList{"z_ui"} : (QStringList{"z_ui", "a_ui"}));
+    }
+}
+
+// Two repositories with an app of the same name, a batch from each at once,
+// one of them refused by Basecamp: neither takes the other's result.
+TEST(two_batches_at_once_each_get_their_own_outcomes) {
+    for (const QString& refused : {kDefault, kMine}) {
+        App a;
+        a.modules.catalog = {app(kDefault, "x_ui", "1.0.0", "X"), app(kDefault, "a_ui", "1.0.0", "A"),
+                             app(kMine, "x_ui", "2.0.0", "X"), app(kMine, "b_ui", "1.0.0", "B"),
+                             app(kMine, "z_ui", "1.0.0", "Z")};
+        a.modules.serve("x_ui", "1.0.0", "X");
+        a.modules.serve("x_ui", "2.0.0", "X");
+        for (const QString& n : QStringList{"a_ui", "b_ui", "z_ui"}) a.modules.serve(n, "1.0.0", hashOf(n));
+        a.manager.setClearDelay(1500);
+        a.manager.load();
+        CHECK(a.manager.install("z_ui", kMine));   // both batches queue behind it
+        const auto first = shellAsksBatch(a, kDefault, {"x_ui", "a_ui"});
+        const auto second = shellAsksBatch(a, kMine, {"x_ui", "b_ui"});
+        for (int i = 0; i < 300 && !(first->times && second->times); ++i) {
+            while (!a.basecamp.waiting.isEmpty()) {
+                const QVariantMap asked = a.basecamp.asked.at(a.basecamp.asked.size() - a.basecamp.waiting.size()).params;
+                const bool no = asked.value("name") == "x_ui" && asked.value("repositoryUrl") == refused;
+                a.basecamp.waiting.takeFirst()(no ? fakes::refuse("failed") : approvingAll("", asked));
+            }
+            SPIN(10);
+        }
+        CHECK(first->times == 1 && second->times == 1);
+        CHECK_EQ(first->outcomeOf("x_ui"), refused == kDefault ? QStringLiteral("failed") : QStringLiteral("installed"));
+        // On disk from the first, it is left as it is.
+        CHECK_EQ(second->outcomeOf("x_ui"),
+                 refused == kDefault ? QStringLiteral("installed") : QStringLiteral("installed_already"));
+        CHECK_EQ(first->outcomeOf("a_ui"), QStringLiteral("installed"));
+        CHECK_EQ(second->outcomeOf("b_ui"), QStringLiteral("installed"));
+    }
+}
+
+// The person asks for the same name from another repository meanwhile, and
+// cancels it in Basecamp: the batch's own install goes on.
+TEST(a_cancelled_app_of_the_same_name_elsewhere_is_not_the_batchs) {
+    App a;
+    a.modules.catalog = {app(kDefault, "x_ui", "2.0.0", "X"), app(kMine, "x_ui", "1.0.0", "X")};
+    a.modules.serve("x_ui", "1.0.0", "X");
+    a.modules.downloadsWait = true;
+    a.manager.load();
+    const auto answer = shellAsksBatch(a, kMine, {"x_ui"});
+    a.basecamp.waiting.takeFirst()(approvingAll("", a.lastParams()));
+    CHECK(a.manager.install("x_ui", kDefault));
+    a.basecamp.waiting.takeFirst()(fakes::refuse("cancelled"));
+    SPIN(20);
+    CHECK_EQ(answer->times, 0);
+    CHECK_EQ(lineOf(a, kMine).value("current").toString(), QStringLiteral("x_ui"));
+    a.modules.downloadAnswers.takeFirst()();
+    CHECK_SOON(answer->times == 1);
+    CHECK_EQ(answer->outcomeOf("x_ui"), QStringLiteral("installed"));
+}
+
 // Its details open with an older version and an optional package picked: the
 // batch asks for what Basecamp's link dialog showed.
 TEST(a_batch_leaves_out_what_the_open_details_picked) {
