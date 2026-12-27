@@ -257,8 +257,11 @@ private:
     // Those whose repository is listed begin; `deadline`: the one that has
     // waited long enough, by its serial.
     void takePendingBatches(quint64 deadline = 0);
+    // batchesChanged(), when batches() says something new.
+    void announceBatches();
     QHash<QString, Batch> m_batches;
     QList<PendingBatch> m_pendingBatches;
+    QVariantMap m_announcedBatches;
     quint64 m_batchSerial = 0;
     int m_batchWaitMs = 30 * 1000;
     int m_batchAnswerMs = kBatchAnswerMs;

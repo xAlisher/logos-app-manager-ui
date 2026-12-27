@@ -167,7 +167,7 @@ void AppManager::setModules(PackageModules* packages, InstallModules* installs, 
                     ++(done ? batch->done : cancelled ? batch->cancelled : batch->failed);
                     batch->results << batchResult(name, done ? "installed" : cancelled ? "cancelled" : "failed",
                                                   error.left(kMaxResultError));
-                    emit batchesChanged();
+                    announceBatches();
                 }
                 // Its batch goes on with the next app, and another that waited
                 // for this install with its own.
@@ -175,13 +175,7 @@ void AppManager::setModules(PackageModules* packages, InstallModules* installs, 
             });
     connect(m_installer, &Installer::changeEnded, this, &AppManager::changeEnded);
     // A batch's line follows its app from downloading to installing.
-    connect(m_progress, &InstallProgress::planStageChanged, this, [this](const QString& topLevel) {
-        for (const Batch& b : std::as_const(m_batches))
-            if (b.running && b.current == topLevel) {
-                emit batchesChanged();
-                return;
-            }
-    });
+    connect(m_progress, &InstallProgress::planStageChanged, this, &AppManager::announceBatches);
 }
 
 void AppManager::setIconFetch(IconFetcher::Fetch fetch)
@@ -243,11 +237,7 @@ void AppManager::onDownloadProgress(const QString& name, quint64 received, quint
                                     const QString& transport)
 {
     m_progress->setDownloadProgress(name, received, total, transport);
-    for (const Batch& b : std::as_const(m_batches))
-        if (b.running && !b.current.isEmpty()) {
-            emit batchesChanged();
-            break;
-        }
+    announceBatches();
 }
 
 QAbstractItemModel* AppManager::apps() const
@@ -619,7 +609,7 @@ void AppManager::beginBatch(PendingBatch taken)
     b.serial = taken.serial;
     b.respond = std::move(taken.respond);
     m_batches.insert(taken.repositoryUrl, b);
-    emit batchesChanged();
+    announceBatches();
     runBatch(taken.repositoryUrl);
 }
 
@@ -664,7 +654,7 @@ void AppManager::runBatch(const QString& repositoryUrl)
         // batch's outcome too.
         if (m_requests.contains(std::pair(name, repositoryUrl))) {
             it->current = name;
-            emit batchesChanged();
+            announceBatches();
             return;
         }
         // On its way from another repository, or because another app needs it:
@@ -673,12 +663,12 @@ void AppManager::runBatch(const QString& repositoryUrl)
                                            [&name](const auto& request) { return request.first == name; });
         if (elsewhere || m_progress->isInFlight(name)) {
             --it->next;
-            emit batchesChanged();
+            announceBatches();
             return;
         }
         it->current = name;   // before it starts: its finished() may come at once
         if (startInstall(name, repositoryUrl, false)) {
-            emit batchesChanged();
+            announceBatches();
             return;
         }
         // It can't be installed here: no build for this system.
@@ -694,9 +684,9 @@ void AppManager::runBatch(const QString& repositoryUrl)
         const auto b = m_batches.find(repositoryUrl);
         if (b == m_batches.end() || b->serial != serial) return;
         m_batches.erase(b);
-        emit batchesChanged();
+        announceBatches();
     });
-    emit batchesChanged();
+    announceBatches();
     // Basecamp's request is answered now, with what became of each.
     answerBatch(*it);
 }
@@ -721,6 +711,14 @@ void AppManager::endBatches()
     for (Batch& b : batches) answerBatch(b);
     const QList<PendingBatch> pending = std::exchange(m_pendingBatches, {});
     for (const PendingBatch& p : pending) p.respond(false, QStringLiteral("failed"), {});
+}
+
+void AppManager::announceBatches()
+{
+    const QVariantMap now = batches();
+    if (now == m_announcedBatches) return;
+    m_announcedBatches = now;
+    emit batchesChanged();
 }
 
 QVariantMap AppManager::batches() const

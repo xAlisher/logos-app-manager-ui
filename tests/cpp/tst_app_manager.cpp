@@ -2035,6 +2035,27 @@ TEST(batches_are_answered_when_app_manager_goes) {
     CHECK_EQ(waiting->error, QStringLiteral("failed"));
 }
 
+// Each download reports its progress many times a second.
+TEST(a_batch_is_sent_to_the_view_only_when_it_says_something_new) {
+    App a;
+    addApps(a, kMine, {"a_ui"});
+    a.basecamp.decide = approvingAll;
+    a.modules.downloadsWait = true;
+    a.manager.load();
+    shellAsksBatch(a, kMine, {"a_ui"});
+    CHECK_EQ(a.modules.downloadAnswers.size(), 1);
+    QSignalSpy changed(&a.manager, &AppManager::batchesChanged);
+    // Another package's; and too little of this one to show.
+    for (int i = 1; i <= 5; ++i) a.manager.onDownloadProgress("other_module", i, 10, "http");
+    a.manager.onDownloadProgress("a_ui", 1, 1000, "http");
+    CHECK_EQ(changed.count(), 0);
+    a.manager.onDownloadProgress("a_ui", 500, 1000, "http");
+    CHECK_EQ(changed.count(), 1);
+    CHECK_EQ(lineOf(a, kMine).value("percent").toInt(), 45);
+    a.manager.onDownloadProgress("a_ui", 501, 1000, "http");
+    CHECK_EQ(changed.count(), 1);
+}
+
 // apps.install keeps its own contract: one app, answered at once, with no
 // result. Names it carries besides are not a batch.
 TEST(apps_install_with_names_is_still_one_app) {
