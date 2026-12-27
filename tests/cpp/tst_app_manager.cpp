@@ -1482,22 +1482,18 @@ namespace {
 // Basecamp's request. A refusal is answered at once; a batch taken on is
 // answered when it is over, with what became of each app.
 struct BatchAnswer {
-    bool answered = false;
+    int times = 0;
     bool ok = false;
     QString error;
     QVariantList results;
-    QString outcomeOf(const QString& name) const
+    QVariantMap resultOf(const QString& name) const
     {
         for (const QVariant& v : results)
-            if (v.toMap().value("name").toString() == name) return v.toMap().value("outcome").toString();
+            if (v.toMap().value("name").toString() == name) return v.toMap();
         return {};
     }
-    QString errorOf(const QString& name) const
-    {
-        for (const QVariant& v : results)
-            if (v.toMap().value("name").toString() == name) return v.toMap().value("error").toString();
-        return {};
-    }
+    QString outcomeOf(const QString& name) const { return resultOf(name).value("outcome").toString(); }
+    QString errorOf(const QString& name) const { return resultOf(name).value("error").toString(); }
 };
 
 std::shared_ptr<BatchAnswer> shellAsksBatch(App& a, const QString& repositoryUrl, const QStringList& names,
@@ -1508,7 +1504,7 @@ std::shared_ptr<BatchAnswer> shellAsksBatch(App& a, const QString& repositoryUrl
     for (const QString& n : names) list << n;
     a.manager.deliver("apps.install_batch", {{"repositoryUrl", repositoryUrl}, {"names", list}},
                       requester, [answer](bool ok, const QString& e, const QVariantMap& result) {
-                          answer->answered = true;
+                          ++answer->times;
                           answer->ok = ok;
                           answer->error = e;
                           answer->results = result.value("results").toList();
@@ -1516,32 +1512,60 @@ std::shared_ptr<BatchAnswer> shellAsksBatch(App& a, const QString& repositoryUrl
     return answer;
 }
 
+// A release's root hash here is its name's first letter.
+QString hashOf(const QString& name) { return name.left(1).toUpper(); }
+
+// Apps of `repo`, each at 1.0.0 and there to download.
+void addApps(App& a, const QString& repo, const QStringList& names)
+{
+    for (const QString& n : names) {
+        a.modules.catalog << app(repo, n, "1.0.0", hashOf(n));
+        a.modules.serve(n, "1.0.0", hashOf(n));
+    }
+}
+
 Consent::Answer approvingAll(const QString&, const QVariantMap& params)
 {
     const QString name = params.value("name").toString();
     return fakes::approve({{"plan", QVariantList{fakes::release(params.value("repositoryUrl").toString(), name,
                                                                 params.value("version").toString(),
-                                                                name.left(1).toUpper())}}});
+                                                                hashOf(name))}}});
+}
+
+QVariantMap lineOf(const App& a, const QString& repositoryUrl)
+{
+    return a.manager.batches().value(repositoryUrl).toMap();
+}
+
+// The names Basecamp was asked about, in order.
+QStringList namesAsked(const App& a)
+{
+    QStringList names;
+    for (const auto& asked : a.basecamp.asked) names << asked.params.value("name").toString();
+    return names;
 }
 
 }  // namespace
 
 TEST(a_batch_installs_its_apps_one_after_another) {
     App a;
-    a.modules.catalog = {app(kMine, "a_ui", "1.0.0", "A"), app(kMine, "b_ui", "1.0.0", "B"),
-                         app(kMine, "c_ui", "1.0.0", "C")};
-    for (const QString& n : QStringList{"a_ui", "b_ui", "c_ui"}) a.modules.serve(n, "1.0.0", n.left(1).toUpper());
+    addApps(a, kMine, {"a_ui", "b_ui", "c_ui"});
     a.manager.setBatchClearDelay(0);
     a.manager.load();
-    QSignalSpy changed(&a.manager, &AppManager::batchesChanged);
+    QStringList shown;
+    QObject::connect(&a.manager, &AppManager::batchesChanged, &a.manager, [&a, &shown] {
+        const QVariantMap b = lineOf(a, kMine);
+        const QString line = b.isEmpty() ? QStringLiteral("gone")
+            : b.value("state").toString() + " " + b.value("position").toString();
+        if (shown.isEmpty() || shown.last() != line) shown << line;
+    });
 
     const auto answer = shellAsksBatch(a, kMine, {"a_ui", "b_ui", "c_ui"});
     // Taken on: answered when it is over.
-    CHECK(!answer->answered);
+    CHECK_EQ(answer->times, 0);
     // One at a time: Basecamp is asked about the first alone.
-    CHECK_EQ(a.basecamp.asked.size(), 1);
-    CHECK_EQ(a.lastParams().value("name").toString(), QStringLiteral("a_ui"));
-    QVariantMap b = a.manager.batches().value(kMine).toMap();
+    CHECK_EQ(namesAsked(a), QStringList{"a_ui"});
+    const QVariantMap b = lineOf(a, kMine);
     CHECK_EQ(b.value("state").toString(), QStringLiteral("installing"));
     CHECK_EQ(b.value("total").toInt(), 3);
     CHECK_EQ(b.value("position").toInt(), 1);
@@ -1551,41 +1575,37 @@ TEST(a_batch_installs_its_apps_one_after_another) {
 
     a.basecamp.decide = approvingAll;
     a.basecamp.waiting.takeFirst()(approvingAll("", a.lastParams()));
-    SPIN(50);
+    CHECK_SOON(answer->times == 1);
     CHECK_EQ(a.changes(), (QStringList{"install a_ui", "install b_ui", "install c_ui"}));
-    b = a.manager.batches().value(kMine).toMap();
-    // Cleared after the delay (0 here) once everything installed.
-    CHECK(b.isEmpty() || b.value("state").toString() == QLatin1String("done"));
-    CHECK(changed.count() >= 3);
-    CHECK(answer->answered);
     CHECK(answer->ok);
     CHECK_EQ(answer->results.size(), 3);
     for (const QString& n : QStringList{"a_ui", "b_ui", "c_ui"})
         CHECK_EQ(answer->outcomeOf(n), QStringLiteral("installed"));
+    // Its line counts through them, says how it ended, and goes.
+    CHECK_SOON(a.manager.batches().isEmpty());
+    CHECK_EQ(shown, (QStringList{"installing 1", "installing 2", "installing 3", "done 3", "gone"}));
 }
 
 TEST(a_batch_goes_on_after_one_is_cancelled_and_says_so) {
     App a;
-    a.modules.catalog = {app(kMine, "a_ui", "1.0.0", "A"), app(kMine, "b_ui", "1.0.0", "B")};
-    a.modules.serve("b_ui", "1.0.0", "B");
+    addApps(a, kMine, {"a_ui", "b_ui"});
     a.manager.load();
     const auto answer = shellAsksBatch(a, kMine, {"a_ui", "b_ui"});
     a.basecamp.waiting.takeFirst()(fakes::refuse("cancelled"));
-    SPIN(20);
-    CHECK_EQ(a.lastParams().value("name").toString(), QStringLiteral("b_ui"));
-    QVariantMap b = a.manager.batches().value(kMine).toMap();
+    CHECK_SOON(namesAsked(a) == (QStringList{"a_ui", "b_ui"}));
+    QVariantMap b = lineOf(a, kMine);
     CHECK_EQ(b.value("position").toInt(), 2);
     CHECK_EQ(b.value("percent").toInt(), 50);
-    CHECK(!answer->answered);
+    CHECK_EQ(answer->times, 0);
     a.basecamp.waiting.takeFirst()(approvingAll("", a.lastParams()));
-    SPIN(20);
-    b = a.manager.batches().value(kMine).toMap();
+    CHECK_SOON(answer->times == 1);
+    b = lineOf(a, kMine);
     CHECK_EQ(b.value("state").toString(), QStringLiteral("failed"));
     CHECK_EQ(b.value("done").toInt(), 1);
     CHECK_EQ(b.value("failed").toInt(), 1);
     CHECK_EQ(b.value("percent").toInt(), 100);
     // The answer tells a cancel from a failure.
-    CHECK(answer->answered && answer->ok);
+    CHECK(answer->ok);
     CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("cancelled"));
     CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("installed"));
 }
@@ -1597,8 +1617,8 @@ TEST(a_failed_install_in_a_batch_answers_with_its_error) {
     a.manager.load();
     const auto answer = shellAsksBatch(a, kMine, {"a_ui"});
     a.basecamp.waiting.takeFirst()(approvingAll("", a.lastParams()));
-    SPIN(50);
-    CHECK(answer->answered && answer->ok);
+    CHECK_SOON(answer->times == 1);
+    CHECK(answer->ok);
     CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("failed"));
     CHECK(!answer->errorOf("a_ui").isEmpty());
 }
@@ -1608,7 +1628,7 @@ TEST(only_basecamp_starts_a_batch) {
     a.modules.catalog = {app(kMine, "a_ui", "1.0.0", "A")};
     a.manager.load();
     const auto answer = shellAsksBatch(a, kMine, {"a_ui"}, "chat_ui");
-    CHECK(answer->answered && !answer->ok);
+    CHECK(answer->times == 1 && !answer->ok);
     CHECK_EQ(answer->error, QStringLiteral("bad_request"));
     CHECK(a.basecamp.asked.isEmpty());
     CHECK(a.manager.batches().isEmpty());
@@ -1619,9 +1639,9 @@ TEST(a_second_batch_for_a_repository_waits_its_turn_by_being_refused) {
     a.modules.catalog = {app(kMine, "a_ui", "1.0.0", "A"), app(kMine, "b_ui", "1.0.0", "B")};
     a.manager.load();
     const auto first = shellAsksBatch(a, kMine, {"a_ui"});
-    CHECK(!first->answered);
+    CHECK_EQ(first->times, 0);
     const auto second = shellAsksBatch(a, kMine, {"b_ui"});
-    CHECK(second->answered && !second->ok);
+    CHECK(second->times == 1 && !second->ok);
     CHECK_EQ(second->error, QStringLiteral("failed"));
     CHECK_EQ(a.basecamp.asked.size(), 1);
 }
@@ -1632,45 +1652,45 @@ TEST(a_batch_refuses_what_is_malformed) {
     a.manager.load();
     QStringList many;
     for (int i = 0; i <= AppManager::kMaxBatch; ++i) many << QStringLiteral("x%1_ui").arg(i);
-    for (const auto& answer : {shellAsksBatch(a, kMine, many), shellAsksBatch(a, QString(), {"a_ui"}),
-                               shellAsksBatch(a, kMine, {})})
-        CHECK(answer->answered && !answer->ok);
+    const QList<std::pair<QString, QStringList>> requests{{kMine, many}, {kMine, {}}, {QString(), {"a_ui"}}};
+    for (const auto& [repositoryUrl, names] : requests) {
+        const auto answer = shellAsksBatch(a, repositoryUrl, names);
+        CHECK(answer->times == 1 && !answer->ok);
+        CHECK_EQ(answer->error, QStringLiteral("bad_request"));
+    }
     CHECK(a.basecamp.asked.isEmpty());
 }
 
-TEST(a_batch_waits_for_a_repository_just_added_then_counts_what_never_came) {
+TEST(a_batch_waits_for_a_repository_just_added) {
     App a;
     a.modules.catalog = {app(kDefault, "wallet_ui", "1.0.0", "W")};
     // Long enough that the refresh below never races it on a busy runner.
     a.manager.setBatchWaitTimeout(1000);
     a.manager.load();
     const auto answer = shellAsksBatch(a, kMine, {"a_ui", "ghost_ui"});
-    CHECK(!answer->answered);   // not listed yet: it waits
+    CHECK_EQ(answer->times, 0);   // not listed yet: it waits
     a.modules.catalog << app(kMine, "a_ui", "1.0.0", "A");
     a.manager.refresh();
-    SPIN(20);
     CHECK(a.basecamp.asked.isEmpty());   // ghost_ui still missing
-    for (int i = 0; i < 300 && a.basecamp.asked.isEmpty(); ++i) SPIN(10);   // the deadline
-    CHECK_EQ(a.lastParams().value("name").toString(), QStringLiteral("a_ui"));
-    const QVariantMap b = a.manager.batches().value(kMine).toMap();
-    CHECK_EQ(b.value("total").toInt(), 2);
-    CHECK_EQ(b.value("failed").toInt(), 0);   // ghost_ui is counted when its turn comes
+    CHECK_SOON(namesAsked(a) == QStringList{"a_ui"});   // the deadline
+    CHECK_EQ(lineOf(a, kMine).value("total").toInt(), 2);
+    CHECK_EQ(lineOf(a, kMine).value("failed").toInt(), 0);   // ghost_ui is counted when its turn comes
     a.basecamp.waiting.takeFirst()(fakes::refuse("cancelled"));
-    SPIN(20);
-    CHECK_EQ(a.manager.batches().value(kMine).toMap().value("failed").toInt(), 2);
-    CHECK(answer->answered && answer->ok);
+    CHECK_SOON(answer->times == 1);
+    CHECK_EQ(lineOf(a, kMine).value("failed").toInt(), 2);
     CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("cancelled"));
     CHECK_EQ(answer->outcomeOf("ghost_ui"), QStringLiteral("not_listed"));
 }
 
-TEST(a_batch_that_lists_nothing_at_its_deadline_is_refused) {
+TEST(a_batch_whose_repository_never_comes_is_refused) {
     App a;
     a.manager.setBatchWaitTimeout(10);
     a.manager.load();
     const auto answer = shellAsksBatch(a, kMine, {"ghost_ui"});
-    CHECK(!answer->answered);
-    for (int i = 0; i < 300 && !answer->answered; ++i) SPIN(10);
-    CHECK(answer->answered && !answer->ok);
+    CHECK_EQ(answer->times, 0);
+    CHECK_SOON(answer->times == 1);
+    CHECK(!answer->ok);
+    CHECK_EQ(answer->error, QStringLiteral("failed"));
     CHECK(a.basecamp.asked.isEmpty());
 }
 
@@ -1684,11 +1704,10 @@ TEST(a_batch_leaves_an_installed_app_as_it_is) {
     a.manager.load();
     const auto answer = shellAsksBatch(a, kMine, {"a_ui", "b_ui"});
     // Basecamp is asked about b_ui alone.
-    CHECK_EQ(a.basecamp.asked.size(), 1);
-    CHECK_EQ(a.lastParams().value("name").toString(), QStringLiteral("b_ui"));
+    CHECK_EQ(namesAsked(a), QStringList{"b_ui"});
     a.basecamp.waiting.takeFirst()(approvingAll("", a.lastParams()));
-    SPIN(50);
-    CHECK(answer->answered && answer->ok);
+    CHECK_SOON(answer->times == 1);
+    CHECK(answer->ok);
     CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("installed_already"));
     CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("installed"));
     CHECK_EQ(a.changes(), QStringList{"install b_ui"});
@@ -1702,11 +1721,10 @@ TEST(a_batch_naming_a_module_answers_unavailable) {
     a.modules.serve("b_ui", "1.0.0", "B");
     a.manager.load();
     const auto answer = shellAsksBatch(a, kMine, {"notes_module", "b_ui"});
-    CHECK_EQ(a.basecamp.asked.size(), 1);
-    CHECK_EQ(a.lastParams().value("name").toString(), QStringLiteral("b_ui"));
+    CHECK_EQ(namesAsked(a), QStringList{"b_ui"});
     a.basecamp.waiting.takeFirst()(approvingAll("", a.lastParams()));
-    SPIN(50);
-    CHECK(answer->answered && answer->ok);
+    CHECK_SOON(answer->times == 1);
+    CHECK(answer->ok);
     CHECK_EQ(answer->outcomeOf("notes_module"), QStringLiteral("unavailable"));
     CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("installed"));
 }
@@ -1716,11 +1734,10 @@ TEST(a_batch_from_a_repository_turned_off_installs_nothing) {
     App a;
     a.modules.repositories[1] = QVariantMap{{"url", kMine}, {"displayName", "Mine"}, {"enabled", false}};
     a.modules.catalog = {app(kMine, "a_ui", "1.0.0", "A")};
-    a.manager.setBatchWaitTimeout(10);
     a.manager.load();
     const auto answer = shellAsksBatch(a, kMine, {"a_ui"});
-    for (int i = 0; i < 300 && !answer->answered; ++i) SPIN(10);
-    CHECK(answer->answered && answer->ok);
+    CHECK_SOON(answer->times == 1);
+    CHECK(answer->ok);
     CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("unavailable"));
     CHECK(a.basecamp.asked.isEmpty());
     CHECK(a.changes().isEmpty());

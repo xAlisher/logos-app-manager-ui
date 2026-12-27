@@ -74,5 +74,9 @@ inline int run()
 #define SPIN(ms) \
     do { QEventLoop loop_; QTimer::singleShot((ms), &loop_, &QEventLoop::quit); loop_.exec(); } while (0)
 
+// CHECK(cond), given up to 3 seconds to hold: for what comes in its own time.
+#define CHECK_SOON(cond) \
+    do { for (int i_ = 0; i_ < 300 && !(cond); ++i_) SPIN(10); CHECK(cond); } while (0)
+
 #define CHECK_MAIN() \
     int main(int argc, char** argv) { QCoreApplication app(argc, argv); return check::run(); }
