@@ -89,9 +89,10 @@ What Basecamp's install-link dialog sends once the person confirms there:
 - They install one after another, each still approved by Basecamp, at its
   newest release: what is picked in an app's open details isn't part of it. The
   progress is on the repository's title, and so is how it ended, for a while.
-- One install of a name at a time: while an app is being installed, or Basecamp
-  is asking about it, another version of it, or the app of that name from
-  another repository, isn't asked for.
+- One request for a name at a time: from a click on Install, or a batch's turn
+  for it, until that install ends, another version of the app, or the app of
+  that name from another repository, isn't asked for. A click on it meanwhile
+  does nothing.
 - An app installed already is left as it is, never upgraded. One already
   installing counts with how that install ends.
 - It starts once a load has read the repository, which may just have been
