@@ -2008,6 +2008,31 @@ TEST(a_batch_that_runs_too_long_is_answered_and_starts_no_more) {
     CHECK_EQ(answer->times, 1);
 }
 
+// The deadline while the batch waits for an app that another install brings:
+// that one may still land, so it isn't called cancelled, and the line counts it.
+TEST(a_batch_answered_while_another_install_brings_its_app) {
+    App a;
+    addApps(a, kMine, {"a_ui", "b_ui", "z_ui"});
+    a.modules.downloadsWait = true;
+    a.manager.setClearDelay(1500);
+    a.manager.setBatchAnswerTimeout(50);
+    a.manager.load();
+    CHECK(a.manager.install("z_ui", kMine));
+    a.basecamp.waiting.takeFirst()(fakes::approve(
+        {{"plan", QVariantList{fakes::release(kMine, "a_ui", "1.0.0", "A"),
+                               fakes::release(kMine, "z_ui", "1.0.0", "Z")}}}));
+    const auto answer = shellAsksBatch(a, kMine, {"a_ui", "b_ui"});
+    CHECK_SOON(answer->times == 1);
+    CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("failed"));
+    CHECK(!answer->errorOf("a_ui").isEmpty());
+    CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("cancelled"));
+    a.modules.downloadsWait = false;
+    a.modules.downloadAnswers.takeFirst()();
+    CHECK_SOON(lineOf(a, kMine).value("state").toString() == QLatin1String("done"));
+    CHECK_EQ(lineOf(a, kMine).value("done").toInt(), 1);
+    CHECK_EQ(lineOf(a, kMine).value("cancelled").toInt(), 1);
+    CHECK_EQ(namesAsked(a), QStringList{"z_ui"});
+}
 
 // The link again for what was left: it isn't kept out by the one app of the
 // answered batch that is still installing, and takes that one's outcome.

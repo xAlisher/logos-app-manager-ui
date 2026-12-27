@@ -619,7 +619,7 @@ void AppManager::runBatch(const QString& repositoryUrl)
         const bool installed = m_progress->stage(name) == InstallStage::Installed
             || (row >= 0 && isInstalledRow(m_model->rowAt(row)));
         // Basecamp was told already that these didn't start (answerBatch()).
-        if (!it->respond) {
+        if (!it->respond && !installed && !isComing(name)) {
             ++it->cancelled;
             continue;
         }
@@ -695,12 +695,18 @@ void AppManager::answerBatch(Batch& batch)
     const Respond respond = std::exchange(batch.respond, {});
     if (!respond) return;
     QVariantList results = batch.results;
-    // An install asked for can't be called off, so it may still succeed.
-    if (!batch.current.isEmpty())
-        results << batchResult(batch.current, "failed",
-                               QStringLiteral("It wasn't finished when App Manager had to answer; "
-                                              "check whether it is installed before retrying."));
-    for (int i = batch.next; i < batch.names.size(); ++i) results << batchResult(batch.names.at(i), "cancelled");
+    QStringList left = batch.names.mid(batch.next);
+    if (!batch.current.isEmpty()) left.prepend(batch.current);
+    for (const QString& name : std::as_const(left)) {
+        // An install asked for can't be called off, whoever asked, so it may
+        // still succeed.
+        if (isComing(name))
+            results << batchResult(name, "failed",
+                                   QStringLiteral("It wasn't finished when App Manager had to answer; "
+                                                  "check whether it is installed before retrying."));
+        else
+            results << batchResult(name, "cancelled");
+    }
     respond(true, {}, {{QStringLiteral("results"), results}});
 }
 

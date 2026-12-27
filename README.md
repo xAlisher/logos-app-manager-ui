@@ -104,8 +104,9 @@ What Basecamp's install-link dialog sends once the person confirms there:
 - `intents_module` stops waiting for an answer after 10 minutes. So a batch
   still running after 9, or when App Manager is unloaded, is answered then:
   what is done so far, `cancelled` for the apps not started, which then don't
-  start, and `failed` for the one under way. Nothing calls that one off, so it
-  may still install; its `error` says to check.
+  start, and `failed` for one under way, asked for here or brought by another
+  install. Nothing calls that one off, so it may still install; its `error`
+  says to check.
 - What it can't take, it refuses at once: `bad_request` for another requester
   than Basecamp, no repository, no names, more than 20, or an empty or repeated
   one; `failed` while it still owes that repository's last batch an answer. It
