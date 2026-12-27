@@ -130,8 +130,9 @@ TestCase {
     }
     function test_a_batch_on_a_long_title_fits(data) {
         const title = "Zaki Bazaar — The finest (and coarsest) modules from across the lands"
-        backend.batches = ({ [Rows.repo]: { state: "installing", total: 3, done: 1, failed: 0,
-                                            position: 2, percent: 45, current: "notes_ui" } })
+        // The most it has to say.
+        backend.batches = ({ [Rows.repo]: { state: "installing", total: 20, done: 18, failed: 0, cancelled: 0,
+                                            position: 19, percent: 94, current: "notes_ui" } })
         const apps = [Rows.app("notes_ui", { displayName: "Notes" }),
                       Rows.app("mail_ui", { displayName: "Mail" })]
         const view = makeView(data.width, [Rows.section(Rows.repo, title, apps.length)].concat(apps))
@@ -142,7 +143,9 @@ TestCase {
         verify(progress.visible && bar.visible)
         // The name gives way only so far, and the progress not at all.
         verify(name.width >= Math.min(name.implicitWidth, 100), "title " + name.width)
-        verify(!progress.truncated, "progress " + progress.width + " < " + progress.implicitWidth)
+        verify(progress.width >= progress.implicitWidth, "progress " + progress.width + " < " + progress.implicitWidth)
+        verify(bar.width >= 50, "bar " + bar.width)
+        if (data.width >= 700) compare(bar.width, bar.implicitWidth, "the design system's own width")
         if (data.width >= 1280) verify(!name.truncated, "a desktop shows the whole name")
         noneOverTheSides(view)
     }

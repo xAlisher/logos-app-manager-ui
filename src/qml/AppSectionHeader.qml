@@ -76,9 +76,11 @@ ColumnLayout {
         visible: d.hasProgress
         spacing: Theme.spacing.small
 
+        // The control's own width, less of it where the words need the room.
         LogosProgressBar {
             objectName: "appSection.progressBar"
-            Layout.preferredWidth: 80
+            Layout.fillWidth: true
+            Layout.maximumWidth: implicitWidth
             Layout.alignment: Qt.AlignVCenter
             visible: d.installing
             from: 0
@@ -91,6 +93,7 @@ ColumnLayout {
             text: d.progressText()
             wrapMode: Text.Wrap
             Layout.fillWidth: true
+            Layout.minimumWidth: d.installing ? implicitWidth : 0
             font.pixelSize: Theme.typography.secondaryText
             color: d.hasProgress && !d.installing && root.progress.failed > 0
                    ? Theme.palette.error : Theme.palette.textSecondary
