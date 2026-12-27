@@ -1625,6 +1625,25 @@ TEST(a_failed_install_in_a_batch_answers_with_its_error) {
     CHECK(!answer->errorOf("a_ui").isEmpty());
 }
 
+// The app's own tile says it failed; the line goes as a done one does.
+TEST(a_batch_line_with_a_failure_goes_too) {
+    App a;
+    addApps(a, kMine, {"a_ui", "b_ui"});
+    a.modules.served.remove("a_ui@1.0.0");   // its download fails
+    a.basecamp.decide = approvingAll;
+    a.manager.setBatchClearDelay(300);
+    a.manager.load();
+    const auto answer = shellAsksBatch(a, kMine, {"a_ui", "b_ui"});
+    CHECK_SOON(answer->times == 1);
+    const QVariantMap b = lineOf(a, kMine);
+    CHECK_EQ(b.value("state").toString(), QStringLiteral("failed"));
+    CHECK_EQ(b.value("done").toInt(), 1);
+    CHECK_EQ(b.value("failed").toInt(), 1);
+    CHECK_SOON(a.manager.batches().isEmpty());
+    CHECK_EQ(roleOf(*a.manager.apps(), "a_ui", "installStatus").toInt(),
+             static_cast<int>(logos::installer::InstallStatus::Failed));
+}
+
 TEST(only_basecamp_starts_a_batch) {
     App a;
     a.modules.catalog = {app(kMine, "a_ui", "1.0.0", "A")};

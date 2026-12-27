@@ -613,7 +613,6 @@ void AppManager::runBatch(const QString& repositoryUrl)
     // Basecamp's request is answered now, with what became of each.
     if (const Respond respond = std::exchange(it->respond, {}))
         respond(true, {}, {{QStringLiteral("results"), it->results}});
-    if (it->failed > 0) return;
     const quint64 serial = it->serial;
     QTimer::singleShot(m_batchClearMs, this, [this, repositoryUrl, serial] {
         const auto b = m_batches.find(repositoryUrl);

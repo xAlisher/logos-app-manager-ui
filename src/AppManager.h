@@ -145,9 +145,8 @@ public:
     // time. Each still asks Basecamp, which answers those its dialog approved.
     // Per repository URL: {state: "installing"|"done"|"failed", total, done,
     // failed, cancelled, current, position, percent}; "failed" when an app
-    // failed, not when the person cancelled one. A batch without a failure
-    // goes after the clear delay; one with stays until the next for that
-    // repository.
+    // failed, not when the person cancelled one. A batch that ended, however
+    // it did, goes after the clear delay.
     QVariantMap batches() const;
     static constexpr int kMaxBatch = 20;
     // How much of an install's error a batch's answer carries.
