@@ -218,11 +218,12 @@ private:
     // install(), or without the open details' picks: the newest release and
     // what it brings, as Basecamp's link dialog showed them.
     bool startInstall(const QString& name, const QString& repositoryUrl, bool withPicks);
-    // The repository of the install of `name` that just ended, or "".
-    QString takeRequest(const QString& name);
-    // The installs asked of m_installer that haven't ended, {name, repository
-    // URL}, oldest first.
-    QList<std::pair<QString, QString>> m_requests;
+    // The installs asked of m_installer that haven't ended: the repository of
+    // each by its name, one of a name at a time.
+    QHash<QString, QString> m_requests;
+    bool isRequested(const QString& name) const;
+    // Asked for, or on its way because another app needs it.
+    bool isComing(const QString& name) const;
 
     struct Batch {
         QStringList names;
@@ -253,7 +254,7 @@ private:
     void runBatch(const QString& repositoryUrl);
     void runBatches();
     // Answers `batch` with it still running.
-    static void answerBatch(Batch& batch);
+    void answerBatch(Batch& batch);
     // Those whose repository is listed begin; `deadline`: the one that has
     // waited long enough, by its serial.
     void takePendingBatches(quint64 deadline = 0);

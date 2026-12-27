@@ -1743,6 +1743,7 @@ TEST(a_batch_naming_an_app_just_published_reads_the_list_again) {
     CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("installed"));
 }
 
+
 // A load that doesn't end: at the deadline it goes with the list there is.
 TEST(a_batch_goes_with_the_list_it_has_at_its_deadline) {
     App a;
@@ -1910,24 +1911,43 @@ TEST(two_batches_at_once_each_get_their_own_outcomes) {
     }
 }
 
-// The person asks for the same name from another repository meanwhile, and
-// cancels it in Basecamp: the batch's own install goes on.
-TEST(a_cancelled_app_of_the_same_name_elsewhere_is_not_the_batchs) {
+// The installer says only the name of the one that ended: a second install of
+// that name, from another repository, isn't asked for until the first ends.
+// So the batch's own cancel is what its answer says.
+TEST(a_name_from_another_repository_waits_until_the_batchs_ends) {
     App a;
-    a.modules.catalog = {app(kDefault, "x_ui", "2.0.0", "X"), app(kMine, "x_ui", "1.0.0", "X")};
-    a.modules.serve("x_ui", "1.0.0", "X");
+    a.modules.catalog = {app(kDefault, "x_ui", "2.0.0", "X"), app(kMine, "x_ui", "1.0.0", "X"),
+                         app(kMine, "z_ui", "1.0.0", "Z")};
+    a.modules.serve("z_ui", "1.0.0", "Z");
     a.modules.downloadsWait = true;
     a.manager.load();
-    const auto answer = shellAsksBatch(a, kMine, {"x_ui"});
+    CHECK(a.manager.install("z_ui", kMine));
     a.basecamp.waiting.takeFirst()(approvingAll("", a.lastParams()));
-    CHECK(a.manager.install("x_ui", kDefault));
-    a.basecamp.waiting.takeFirst()(fakes::refuse("cancelled"));
-    SPIN(20);
-    CHECK_EQ(answer->times, 0);
-    CHECK_EQ(lineOf(a, kMine).value("current").toString(), QStringLiteral("x_ui"));
-    a.modules.downloadAnswers.takeFirst()();
+    const auto answer = shellAsksBatch(a, kMine, {"x_ui"});   // queued behind z_ui
+    const auto batchs = a.basecamp.waiting.takeFirst();
+    CHECK(!a.manager.install("x_ui", kDefault));
+    CHECK_EQ(namesAsked(a), (QStringList{"z_ui", "x_ui"}));
+    batchs(fakes::refuse("cancelled"));
     CHECK_SOON(answer->times == 1);
-    CHECK_EQ(answer->outcomeOf("x_ui"), QStringLiteral("installed"));
+    CHECK_EQ(answer->outcomeOf("x_ui"), QStringLiteral("cancelled"));
+    CHECK(a.manager.install("x_ui", kDefault));
+    CHECK_EQ(a.lastParams().value("repositoryUrl").toString(), QString(kDefault));
+}
+
+// Nor another version of the app Basecamp is asking about.
+TEST(another_version_waits_until_the_batchs_ends) {
+    App a;
+    a.modules.catalog = {withOlderVersion(app(kMine, "a_ui", "2.0.0", "A"), "1.0.0", "A")};
+    a.modules.serve("a_ui", "2.0.0", "A");
+    a.manager.load();
+    const auto answer = shellAsksBatch(a, kMine, {"a_ui"});
+    a.manager.showDetails("a_ui", kMine);
+    a.manager.selectVersion("a_ui", kMine, "1.0.0");
+    CHECK(!a.manager.install("a_ui", kMine));
+    CHECK_EQ(a.basecamp.asked.size(), 1);
+    a.basecamp.waiting.takeFirst()(approvingAll("", a.lastParams()));
+    CHECK_SOON(answer->times == 1);
+    CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("installed"));
 }
 
 // Its details open with an older version and an optional package picked: the
@@ -1987,6 +2007,7 @@ TEST(a_batch_that_runs_too_long_is_answered_and_starts_no_more) {
     CHECK_EQ(namesAsked(a), (QStringList{"a_ui", "b_ui"}));
     CHECK_EQ(answer->times, 1);
 }
+
 
 // The link again for what was left: it isn't kept out by the one app of the
 // answered batch that is still installing, and takes that one's outcome.

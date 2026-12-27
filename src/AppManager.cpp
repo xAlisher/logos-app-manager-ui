@@ -156,7 +156,7 @@ void AppManager::setModules(PackageModules* packages, InstallModules* installs, 
                 // Trusting a publisher comes with an install, which may then
                 // fail with nothing installed.
                 if (!m_detailsName.isEmpty()) readTrustedKeys();
-                const QString repositoryUrl = takeRequest(name);
+                const QString repositoryUrl = m_requests.take(name);
                 emit finished(name, static_cast<int>(outcome), error);
                 if (m_batches.isEmpty()) return;
                 const auto batch = m_batches.find(repositoryUrl);
@@ -376,6 +376,10 @@ bool AppManager::startInstall(const QString& name, const QString& repositoryUrl,
     // is asked of it meanwhile, whatever a menu opened before showed. One that
     // ended, still saying so a while, is no reason.
     if (status == InstallStatus::Installing || m_progress->isRemoving(name)) return false;
+    // Nor a second install of its name, another version's or another
+    // repository's, before the first ends: the installer says only the name of
+    // the one that ended.
+    if (isRequested(name)) return false;
 
     // The app's own action, without what its dependencies add to its badge.
     const QString version = str(r, "version");
@@ -410,25 +414,10 @@ bool AppManager::startInstall(const QString& name, const QString& repositoryUrl,
         return false;
     }
     // Before it is asked: it may end at once.
-    if (!m_requests.contains(std::pair(name, repo))) m_requests.append({name, repo});
+    m_requests.insert(name, repo);
     if (mode) m_installer->upgrade(name, version, *mode, repo, choices);
     else m_installer->install(name, version, repo, choices);
     return true;
-}
-
-QString AppManager::takeRequest(const QString& name)
-{
-    // The installer runs one request at a time, in the order asked, and says
-    // only the name of the one that ended. Two repositories can have an app of
-    // that name: the first asked is the one whose turn it was; one that ended
-    // while the installer is still busy was refused in the queue behind it.
-    int at = -1;
-    for (int i = 0; i < m_requests.size(); ++i) {
-        if (m_requests.at(i).first != name) continue;
-        at = i;
-        if (!m_installer->isBusy()) break;
-    }
-    return at < 0 ? QString() : m_requests.takeAt(at).second;
 }
 
 bool AppManager::openByName(const QString& name, bool andInstall, const QString& repositoryUrl)
@@ -625,12 +614,15 @@ void AppManager::runBatch(const QString& repositoryUrl)
     if (it == m_batches.end() || !it->running || !it->current.isEmpty()) return;
     while (it->next < it->names.size()) {
         const QString name = it->names.at(it->next++);
+        const int row = m_model->rowOf(name, repositoryUrl);
+        // Installed just now, the list may not have it on disk yet.
+        const bool installed = m_progress->stage(name) == InstallStage::Installed
+            || (row >= 0 && isInstalledRow(m_model->rowAt(row)));
         // Basecamp was told already that these didn't start (answerBatch()).
         if (!it->respond) {
             ++it->cancelled;
             continue;
         }
-        const int row = m_model->rowOf(name, repositoryUrl);
         if (row < 0) {
             ++it->failed;
             it->results << batchResult(name, "not_listed");
@@ -644,24 +636,21 @@ void AppManager::runBatch(const QString& repositoryUrl)
             it->results << batchResult(name, "unavailable");
             continue;
         }
-        // Installed just now, the list may not have it on disk yet.
-        if (isInstalledRow(r) || m_progress->stage(name) == InstallStage::Installed) {
+        if (installed) {
             ++it->done;
             it->results << batchResult(name, "installed_already");
             continue;
         }
         // Asked for already (the person's own click): how that ends is this
         // batch's outcome too.
-        if (m_requests.contains(std::pair(name, repositoryUrl))) {
+        if (isRequested(name) && m_requests.value(name) == repositoryUrl) {
             it->current = name;
             announceBatches();
             return;
         }
         // On its way from another repository, or because another app needs it:
         // looked at again once that ends (runBatches()).
-        const bool elsewhere = std::any_of(m_requests.cbegin(), m_requests.cend(),
-                                           [&name](const auto& request) { return request.first == name; });
-        if (elsewhere || m_progress->isInFlight(name)) {
+        if (isComing(name)) {
             --it->next;
             announceBatches();
             return;
@@ -689,6 +678,16 @@ void AppManager::runBatch(const QString& repositoryUrl)
     announceBatches();
     // Basecamp's request is answered now, with what became of each.
     answerBatch(*it);
+}
+
+bool AppManager::isRequested(const QString& name) const
+{
+    return m_requests.contains(name);
+}
+
+bool AppManager::isComing(const QString& name) const
+{
+    return isRequested(name) || m_progress->isInFlight(name);
 }
 
 void AppManager::answerBatch(Batch& batch)
