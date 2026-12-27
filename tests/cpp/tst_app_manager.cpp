@@ -2047,6 +2047,31 @@ TEST(a_batch_that_runs_too_long_is_answered_and_starts_no_more) {
     CHECK_EQ(answer->times, 1);
 }
 
+// The person installs the batch's last app themselves meanwhile, and the batch
+// has to answer before its turn: that app is there, so it isn't called cancelled.
+TEST(a_batch_answered_early_counts_an_app_installed_out_of_turn) {
+    App a;
+    addApps(a, kMine, {"a_ui", "b_ui", "c_ui"});
+    a.basecamp.decide = approvingAll;
+    a.modules.downloadsWait = true;
+    a.manager.setClearDelay(1500);
+    a.manager.load();
+    const auto answer = shellAsksBatch(a, kMine, {"a_ui", "b_ui", "c_ui"});
+    CHECK(a.manager.install("c_ui", kMine));
+    a.modules.downloadAnswers.takeFirst()();
+    // c_ui was queued first, so it goes before b_ui.
+    CHECK_SOON(a.modules.downloadAnswers.size() == 1 && lineOf(a, kMine).value("current") == "b_ui");
+    a.modules.downloadAnswers.takeFirst()();
+    CHECK_SOON(namesAsked(a) == (QStringList{"a_ui", "c_ui", "b_ui"}));
+    CHECK_EQ(a.changes(), (QStringList{"install a_ui", "install c_ui"}));
+    CHECK_EQ(answer->times, 0);
+    a.manager.endBatches();
+    CHECK_EQ(answer->times, 1);
+    CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("installed"));
+    CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("failed"));
+    CHECK_EQ(answer->outcomeOf("c_ui"), QStringLiteral("installed_already"));
+}
+
 // The deadline while the batch waits for an app that another install brings:
 // that one may still land, so it isn't called cancelled, and the line counts it.
 TEST(a_batch_answered_while_another_install_brings_its_app) {

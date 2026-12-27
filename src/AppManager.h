@@ -228,6 +228,8 @@ private:
     // of an install that failed also brought an app whose own was cancelled.
     // Left there, it would say Installing, and refuse an install, for good.
     void clearLeftovers();
+    // On disk, from whichever repository.
+    bool isInstalled(const QString& name, const QString& repositoryUrl) const;
 
     struct Batch {
         QStringList names;
@@ -258,7 +260,7 @@ private:
     void runBatch(const QString& repositoryUrl);
     void runBatches();
     // Answers `batch` with it still running.
-    void answerBatch(Batch& batch);
+    void answerBatch(const QString& repositoryUrl, Batch& batch);
     // Those whose repository is listed begin; `deadline`: the one that has
     // waited long enough, by its serial.
     void takePendingBatches(quint64 deadline = 0);

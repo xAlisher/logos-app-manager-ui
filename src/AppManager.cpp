@@ -547,7 +547,7 @@ bool AppManager::deliverBatch(const QVariantMap& params, const QString& requeste
         for (auto it = m_batches.begin(); it != m_batches.end(); ++it) {
             if (it->serial != serial) continue;
             const QString repositoryUrl = it.key();
-            answerBatch(*it);
+            answerBatch(repositoryUrl, *it);
             runBatch(repositoryUrl);
             return;
         }
@@ -619,9 +619,7 @@ void AppManager::runBatch(const QString& repositoryUrl)
     while (it->next < it->names.size()) {
         const QString name = it->names.at(it->next++);
         const int row = m_model->rowOf(name, repositoryUrl);
-        // Installed just now, the list may not have it on disk yet.
-        const bool installed = m_progress->stage(name) == InstallStage::Installed
-            || (row >= 0 && isInstalledRow(m_model->rowAt(row)));
+        const bool installed = isInstalled(name, repositoryUrl);
         // Basecamp was told already that these didn't start (answerBatch()).
         if (!it->respond && !installed && !isComing(name)) {
             ++it->cancelled;
@@ -681,7 +679,7 @@ void AppManager::runBatch(const QString& repositoryUrl)
     });
     announceBatches();
     // Basecamp's request is answered now, with what became of each.
-    answerBatch(*it);
+    answerBatch(repositoryUrl, *it);
 }
 
 bool AppManager::isRequested(const QString& name) const
@@ -702,7 +700,15 @@ void AppManager::clearLeftovers()
         if (m_progress->isInFlight(name)) m_progress->clear(name);
 }
 
-void AppManager::answerBatch(Batch& batch)
+bool AppManager::isInstalled(const QString& name, const QString& repositoryUrl) const
+{
+    // Installed just now, the list may not have it on disk yet.
+    if (m_progress->stage(name) == InstallStage::Installed) return true;
+    const int row = m_model->rowOf(name, repositoryUrl);
+    return row >= 0 && isInstalledRow(m_model->rowAt(row));
+}
+
+void AppManager::answerBatch(const QString& repositoryUrl, Batch& batch)
 {
     const Respond respond = std::exchange(batch.respond, {});
     if (!respond) return;
@@ -710,9 +716,12 @@ void AppManager::answerBatch(Batch& batch)
     QStringList left = batch.names.mid(batch.next);
     if (!batch.current.isEmpty()) left.prepend(batch.current);
     for (const QString& name : std::as_const(left)) {
+        // Installed out of its turn, by the person or for another app.
+        if (isInstalled(name, repositoryUrl))
+            results << batchResult(name, "installed_already");
         // An install asked for can't be called off, whoever asked, so it may
         // still succeed.
-        if (isComing(name))
+        else if (isComing(name))
             results << batchResult(name, "failed",
                                    QStringLiteral("It wasn't finished when App Manager had to answer; "
                                                   "check whether it is installed before retrying."));
@@ -725,7 +734,7 @@ void AppManager::answerBatch(Batch& batch)
 void AppManager::endBatches()
 {
     QHash<QString, Batch> batches = std::exchange(m_batches, {});
-    for (Batch& b : batches) answerBatch(b);
+    for (auto it = batches.begin(); it != batches.end(); ++it) answerBatch(it.key(), it.value());
     const QList<PendingBatch> pending = std::exchange(m_pendingBatches, {});
     for (const PendingBatch& p : pending) p.respond(false, QStringLiteral("failed"), {});
 }
