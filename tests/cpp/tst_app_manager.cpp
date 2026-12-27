@@ -1754,7 +1754,9 @@ TEST(a_batch_whose_second_read_fails_goes_with_the_first) {
     a.modules.failing << "getCatalog";
     const auto answer = shellAsksBatch(a, kMine, {"new_ui", "a_ui"});
     CHECK_SOON(answer->times == 1);
-    CHECK_EQ(answer->outcomeOf("new_ui"), QStringLiteral("not_listed"));
+    // Nobody knows whether the repository lists it: not "not_listed".
+    CHECK_EQ(answer->outcomeOf("new_ui"), QStringLiteral("failed"));
+    CHECK(!answer->errorOf("new_ui").isEmpty());
     CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("installed"));
 }
 

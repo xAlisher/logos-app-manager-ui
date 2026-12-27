@@ -587,6 +587,7 @@ void AppManager::takePendingBatches(quint64 deadline)
             }
         }
         PendingBatch taken = m_pendingBatches.takeAt(i);
+        taken.listRead = m_catalog && m_catalog->hasLoaded() && !loading() && loadError().isEmpty();
         if (listed) beginBatch(std::move(taken));
         else taken.respond(false, QStringLiteral("failed"), {});
     }
@@ -600,6 +601,7 @@ void AppManager::beginBatch(PendingBatch taken)
     Batch b;
     b.names = taken.names;
     b.serial = taken.serial;
+    b.listRead = taken.listRead;
     b.respond = std::move(taken.respond);
     m_batches.insert(taken.repositoryUrl, b);
     announceBatches();
@@ -627,7 +629,10 @@ void AppManager::runBatch(const QString& repositoryUrl)
         }
         if (row < 0) {
             ++it->failed;
-            it->results << batchResult(name, "not_listed");
+            it->results << (it->listRead
+                ? batchResult(name, "not_listed")
+                : batchResult(name, "failed", QStringLiteral("The list of apps couldn't be read again, so it isn't "
+                                                             "known whether the repository has it.")));
             continue;
         }
         const QVariantMap r = m_model->rowAt(row);

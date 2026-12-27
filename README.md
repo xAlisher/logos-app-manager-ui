@@ -100,7 +100,8 @@ What Basecamp's install-link dialog sends once the person confirms there:
   each name, in the order tried. `outcome` is `installed`,
   `installed_already`, `failed` (`error` says why), `cancelled` (by the person,
   in Basecamp's install dialog), `not_listed`, or `unavailable` (a module, a
-  repository turned off, or no build here).
+  repository turned off, or no build here). An app missing from a list that
+  couldn't be read again is `failed`, not `not_listed`.
 - `intents_module` stops waiting for an answer after 10 minutes. So a batch
   still running after 9, or when App Manager is unloaded, is answered then:
   what is done so far, `cancelled` for the apps not started, which then don't

@@ -240,6 +240,9 @@ private:
         QString current;
         bool running = true;
         quint64 serial = 0;
+        // The list was read for it: an app missing there isn't listed. Not so
+        // when that read failed or hadn't ended.
+        bool listRead = false;
         // Basecamp's request, until it is answered with `results`: [{name,
         // outcome, error}] in the order they were tried. Once it is, no more
         // of its apps start.
@@ -252,6 +255,7 @@ private:
         QStringList names;
         Respond respond;
         bool readAgain = false;   // the list was read again for it
+        bool listRead = false;    // Batch::listRead, once it is taken
     };
     bool deliverBatch(const QVariantMap& params, const QString& requester, Respond respond);
     // The list has something of `repositoryUrl`.
