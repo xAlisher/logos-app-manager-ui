@@ -2116,6 +2116,21 @@ TEST(a_batch_is_sent_to_the_view_only_when_it_says_something_new) {
     CHECK_EQ(changed.count(), 1);
 }
 
+// The line goes from downloading to installing with its app, not only when that
+// ends.
+TEST(a_batch_line_says_when_its_app_is_downloaded) {
+    App a;
+    addApps(a, kMine, {"a_ui"});
+    a.basecamp.decide = approvingAll;
+    a.manager.load();
+    QList<int> percents;
+    QObject::connect(&a.manager, &AppManager::batchesChanged, &a.manager,
+                     [&] { percents << lineOf(a, kMine).value("percent").toInt(); });
+    const auto answer = shellAsksBatch(a, kMine, {"a_ui"});
+    CHECK_SOON(answer->times == 1);
+    CHECK(percents.contains(95));
+}
+
 // apps.install keeps its own contract: one app, answered at once, with no
 // result. Names it carries besides are not a batch.
 TEST(apps_install_with_names_is_still_one_app) {
