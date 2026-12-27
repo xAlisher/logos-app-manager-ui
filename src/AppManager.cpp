@@ -498,12 +498,17 @@ bool AppManager::deliverBatch(const QVariantMap& params, const QString& requeste
         return true;
     }
     const QString repositoryUrl = params.value(QStringLiteral("repositoryUrl")).toString();
+    // Counted as sent, before anything is made of them; and one result for
+    // each, so a name twice, or none, is no request this can answer.
+    const QVariantList asked = params.value(QStringLiteral("names")).toList();
+    bool wellFormed = !repositoryUrl.isEmpty() && !asked.isEmpty() && asked.size() <= kMaxBatch;
     QStringList names;
-    for (const QVariant& v : params.value(QStringLiteral("names")).toList()) {
-        const QString n = v.toString();
-        if (!n.isEmpty() && n != kShell && !names.contains(n)) names.append(n);
+    for (int i = 0; wellFormed && i < asked.size(); ++i) {
+        const QString n = asked.at(i).toString();
+        wellFormed = !n.isEmpty() && !names.contains(n);
+        names.append(n);
     }
-    if (repositoryUrl.isEmpty() || names.isEmpty() || names.size() > kMaxBatch) {
+    if (!wellFormed) {
         respond(false, QStringLiteral("bad_request"), {});
         return true;
     }

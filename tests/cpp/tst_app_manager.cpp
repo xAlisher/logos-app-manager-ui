@@ -1671,15 +1671,32 @@ TEST(a_batch_refuses_what_is_malformed) {
     App a;
     a.modules.catalog = {app(kMine, "a_ui", "1.0.0", "A")};
     a.manager.load();
-    QStringList many;
+    QStringList many, copies;
     for (int i = 0; i <= AppManager::kMaxBatch; ++i) many << QStringLiteral("x%1_ui").arg(i);
-    const QList<std::pair<QString, QStringList>> requests{{kMine, many}, {kMine, {}}, {QString(), {"a_ui"}}};
+    for (int i = 0; i < 2000; ++i) copies << QStringLiteral("a_ui");
+    const QList<std::pair<QString, QStringList>> requests{
+        {kMine, many}, {kMine, copies}, {kMine, {"a_ui", "a_ui"}}, {kMine, {"a_ui", ""}}, {kMine, {}},
+        {QString(), {"a_ui"}}};
     for (const auto& [repositoryUrl, names] : requests) {
         const auto answer = shellAsksBatch(a, repositoryUrl, names);
         CHECK(answer->times == 1 && !answer->ok);
         CHECK_EQ(answer->error, QStringLiteral("bad_request"));
     }
     CHECK(a.basecamp.asked.isEmpty());
+}
+
+// The shell is no app to install, and still gets its result.
+TEST(a_batch_answers_for_every_name_it_was_sent) {
+    App a;
+    addApps(a, kMine, {"main_ui", "b_ui"});
+    a.basecamp.decide = approvingAll;
+    a.manager.load();
+    const auto answer = shellAsksBatch(a, kMine, {"main_ui", "b_ui"});
+    CHECK_SOON(answer->times == 1);
+    CHECK_EQ(answer->results.size(), 2);
+    CHECK_EQ(answer->outcomeOf("main_ui"), QStringLiteral("unavailable"));
+    CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("installed"));
+    CHECK_EQ(a.changes(), QStringList{"install b_ui"});
 }
 
 TEST(a_batch_waits_for_a_repository_just_added) {
