@@ -186,8 +186,11 @@ LogosShutdown AppManagerBackend::aboutToUnload()
 {
     // By the destructor, no call reaches intents_module any more.
     m_manager->endBatches();
-    if (m_responding == 0) return LogosShutdown::Synchronous;
+    // Taken on, and not started: Basecamp would wait for these in vain.
+    for (const QString& dispatch : std::exchange(m_taken, {}))
+        m_respond(dispatch, false, QStringLiteral("failed"), {});
     m_unloading = true;
+    if (m_responding == 0) return LogosShutdown::Synchronous;
     // With the whole of Basecamp closing, nobody may be there to take them.
     QTimer::singleShot(kUnloadAnswerMs, this, [this] { unloadFinished(); });
     return LogosShutdown::Asynchronous;
@@ -199,9 +202,11 @@ QString AppManagerBackend::deliver(const QString& dispatch, const QString& inten
     if (!m_respond || m_unloading || !AppManager::provides(intent)) return QStringLiteral("{\"ok\":false}");
     const QVariantMap params = QJsonDocument::fromJson(paramsJson.toUtf8()).object().toVariantMap();
     // Answered now; the work waits for the event loop, where a module may be called.
+    m_taken << dispatch;
     QPointer<AppManagerBackend> self(this);
     QMetaObject::invokeMethod(this, [self, dispatch, intent, params, requester] {
-        if (!self || !self->m_manager) return;
+        // Not there any more: aboutToUnload() answered it.
+        if (!self || !self->m_manager || !self->m_taken.removeOne(dispatch)) return;
         const auto respond = self->m_respond;
         self->m_manager->deliver(intent, params, requester,
                                  [respond, dispatch](bool ok, const QString& error, const QVariantMap& result) {

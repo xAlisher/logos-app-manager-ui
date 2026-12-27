@@ -67,4 +67,6 @@ private:
     // for them.
     int m_responding = 0;
     bool m_unloading = false;
+    // The dispatches deliver() took on, until the event loop hands them over.
+    QStringList m_taken;
 };
