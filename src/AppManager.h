@@ -152,8 +152,8 @@ public:
     static constexpr int kMaxBatch = 20;
     // How much of an install's error a batch's answer carries.
     static constexpr int kMaxResultError = 2000;
-    // For tests: how long a batch waits for its apps to be listed, and how
-    // long a finished one stays.
+    // For tests: how long a batch waits for its repository to be listed, and
+    // how long a finished one stays.
     void setBatchWaitTimeout(int ms) { m_batchWaitMs = ms; }
     void setBatchClearDelay(int ms) { m_batchClearMs = ms; }
 
@@ -232,14 +232,17 @@ private:
         QString repositoryUrl;
         QStringList names;
         Respond respond;
+        bool readAgain = false;   // the list was read again for it
     };
     bool deliverBatch(const QVariantMap& params, const QString& requester, Respond respond);
-    // Every name has a row of `repositoryUrl` in the list now.
-    bool batchListed(const QString& repositoryUrl, const QStringList& names) const;
-    void beginBatch(const QString& repositoryUrl, const QStringList& names, Respond respond);
+    // The list has something of `repositoryUrl`.
+    bool listsRepository(const QString& repositoryUrl) const;
+    void beginBatch(PendingBatch taken);
     void runBatch(const QString& repositoryUrl);
     void runBatches();
-    void takePendingBatches(bool deadline, quint64 serial = 0);
+    // Those whose repository is listed begin; `deadline`: the one that has
+    // waited long enough, by its serial.
+    void takePendingBatches(quint64 deadline = 0);
     QHash<QString, Batch> m_batches;
     QList<PendingBatch> m_pendingBatches;
     quint64 m_batchSerial = 0;

@@ -555,54 +555,59 @@ bool AppManager::deliverBatch(const QVariantMap& params, const QString& requeste
     // for a load that does, or for the deadline.
     const quint64 serial = ++m_batchSerial;
     m_pendingBatches.append({serial, repositoryUrl, names, std::move(respond)});
-    QTimer::singleShot(m_batchWaitMs, this, [this, serial] { takePendingBatches(true, serial); });
-    takePendingBatches(false);
+    QTimer::singleShot(m_batchWaitMs, this, [this, serial] { takePendingBatches(serial); });
+    takePendingBatches();
     return true;
 }
 
-bool AppManager::batchListed(const QString& repositoryUrl, const QStringList& names) const
+bool AppManager::listsRepository(const QString& repositoryUrl) const
 {
-    // Listed at all: whether each may install is runBatch()'s to say, when
-    // its turn comes (a module, or a repository turned off, never will).
-    if (!m_catalog || !m_catalog->hasLoaded() || loading()) return false;
-    for (const QString& n : names)
-        if (m_model->rowOf(n, repositoryUrl) < 0) return false;
-    return true;
+    for (int r = 0; r < m_model->rowCount(); ++r)
+        if (m_model->index(r).data(PackageModel::RepositoryUrlRole).toString() == repositoryUrl) return true;
+    return false;
 }
 
-void AppManager::takePendingBatches(bool deadline, quint64 serial)
+void AppManager::takePendingBatches(quint64 deadline)
 {
+    bool readAgain = false;
     for (int i = 0; i < m_pendingBatches.size();) {
-        const PendingBatch& p = m_pendingBatches.at(i);
-        const bool listed = batchListed(p.repositoryUrl, p.names);
-        if (!listed && !(deadline && p.serial == serial)) {
-            ++i;
-            continue;
+        PendingBatch& p = m_pendingBatches[i];
+        const bool listed = listsRepository(p.repositoryUrl);
+        // At the deadline, with what the list has. Before it, once a load has
+        // read the repository. Whether each app may install is runBatch()'s to
+        // say, when its turn comes.
+        if (p.serial != deadline) {
+            const bool settled = m_catalog && m_catalog->hasLoaded() && !loading();
+            const bool all = std::all_of(p.names.cbegin(), p.names.cend(), [this, &p](const QString& n) {
+                return m_model->rowOf(n, p.repositoryUrl) >= 0;
+            });
+            // The list may be older than the request: read once more before a
+            // name counts as not listed.
+            const bool stale = settled && !all && !p.readAgain;
+            if (stale) p.readAgain = readAgain = true;
+            if (!settled || stale || !listed) {
+                ++i;
+                continue;
+            }
         }
         PendingBatch taken = m_pendingBatches.takeAt(i);
-        // At the deadline, those listed go; the rest count as not installed.
-        bool any = listed;
-        for (const QString& n : std::as_const(taken.names))
-            if (m_model->rowOf(n, taken.repositoryUrl) >= 0) any = true;
-        if (!any) {
-            taken.respond(false, QStringLiteral("failed"), {});
-            continue;
-        }
-        beginBatch(taken.repositoryUrl, taken.names, std::move(taken.respond));
+        if (listed) beginBatch(std::move(taken));
+        else taken.respond(false, QStringLiteral("failed"), {});
     }
+    if (readAgain) m_catalog->load();
 }
 
-void AppManager::beginBatch(const QString& repositoryUrl, const QStringList& names, Respond respond)
+void AppManager::beginBatch(PendingBatch taken)
 {
-    qInfo().noquote() << "AppManager: installing" << names.size() << "apps from" << repositoryUrl
+    qInfo().noquote() << "AppManager: installing" << taken.names.size() << "apps from" << taken.repositoryUrl
                       << "as Basecamp's link dialog asked";
     Batch b;
-    b.names = names;
-    b.serial = ++m_batchSerial;
-    b.respond = std::move(respond);
-    m_batches.insert(repositoryUrl, b);
+    b.names = taken.names;
+    b.serial = taken.serial;
+    b.respond = std::move(taken.respond);
+    m_batches.insert(taken.repositoryUrl, b);
     emit batchesChanged();
-    runBatch(repositoryUrl);
+    runBatch(taken.repositoryUrl);
 }
 
 void AppManager::runBatches()
@@ -716,7 +721,7 @@ QVariantMap AppManager::batches() const
 
 void AppManager::takeDeliveries()
 {
-    takePendingBatches(false);
+    takePendingBatches();
     const QList<Delivery> waiting = std::exchange(m_deliveries, {});
     for (const Delivery& d : waiting) {
         const bool taken = openByName(d.name, d.install, d.repositoryUrl);

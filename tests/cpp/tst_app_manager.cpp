@@ -1701,23 +1701,62 @@ TEST(a_batch_answers_for_every_name_it_was_sent) {
 
 TEST(a_batch_waits_for_a_repository_just_added) {
     App a;
-    a.modules.catalog = {app(kDefault, "wallet_ui", "1.0.0", "W")};
-    // Long enough that the refresh below never races it on a busy runner.
-    a.manager.setBatchWaitTimeout(1000);
+    addApps(a, kDefault, {"wallet_ui"});
+    a.basecamp.decide = approvingAll;
     a.manager.load();
-    const auto answer = shellAsksBatch(a, kMine, {"a_ui", "ghost_ui"});
+    const auto answer = shellAsksBatch(a, kMine, {"a_ui"});
+    CHECK(a.basecamp.asked.isEmpty());
     CHECK_EQ(answer->times, 0);   // not listed yet: it waits
-    a.modules.catalog << app(kMine, "a_ui", "1.0.0", "A");
+    addApps(a, kMine, {"a_ui"});
     a.manager.refresh();
-    CHECK(a.basecamp.asked.isEmpty());   // ghost_ui still missing
-    CHECK_SOON(namesAsked(a) == QStringList{"a_ui"});   // the deadline
-    CHECK_EQ(lineOf(a, kMine).value("total").toInt(), 2);
-    CHECK_EQ(lineOf(a, kMine).value("failed").toInt(), 0);   // ghost_ui is counted when its turn comes
-    a.basecamp.waiting.takeFirst()(fakes::refuse("cancelled"));
     CHECK_SOON(answer->times == 1);
+    CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("installed"));
+}
+
+// A name the repository doesn't have holds nothing up.
+TEST(a_batch_starts_with_what_its_repository_lists) {
+    App a;
+    addApps(a, kMine, {"a_ui"});
+    a.manager.setBatchWaitTimeout(60 * 1000);
+    a.manager.load();
+    const auto answer = shellAsksBatch(a, kMine, {"ghost_ui", "a_ui"});
+    CHECK_SOON(namesAsked(a) == QStringList{"a_ui"});
+    CHECK_EQ(lineOf(a, kMine).value("total").toInt(), 2);
     CHECK_EQ(lineOf(a, kMine).value("failed").toInt(), 1);
-    CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("cancelled"));
+    a.basecamp.waiting.takeFirst()(approvingAll("", a.lastParams()));
+    CHECK_SOON(answer->times == 1);
     CHECK_EQ(answer->outcomeOf("ghost_ui"), QStringLiteral("not_listed"));
+    CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("installed"));
+}
+
+// The list App Manager has may be older than the one Basecamp's dialog showed:
+// it is read again before a name counts as not listed.
+TEST(a_batch_naming_an_app_just_published_reads_the_list_again) {
+    App a;
+    addApps(a, kMine, {"a_ui"});
+    a.basecamp.decide = approvingAll;
+    a.manager.load();
+    addApps(a, kMine, {"b_ui"});
+    const auto answer = shellAsksBatch(a, kMine, {"a_ui", "b_ui"});
+    CHECK_SOON(answer->times == 1);
+    CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("installed"));
+    CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("installed"));
+}
+
+// A load that doesn't end: at the deadline it goes with the list there is.
+TEST(a_batch_goes_with_the_list_it_has_at_its_deadline) {
+    App a;
+    addApps(a, kMine, {"a_ui"});
+    a.addLocal("scratch_ui");   // its dependencies are read by each load
+    a.manager.setBatchWaitTimeout(10);
+    a.manager.load();
+    a.modules.dependenciesWait = true;
+    a.manager.refresh();
+    CHECK(a.manager.loading());
+    const auto answer = shellAsksBatch(a, kMine, {"a_ui"});
+    CHECK(a.basecamp.asked.isEmpty());
+    CHECK_SOON(namesAsked(a) == QStringList{"a_ui"});
+    CHECK_EQ(answer->times, 0);
 }
 
 TEST(a_batch_whose_repository_never_comes_is_refused) {
