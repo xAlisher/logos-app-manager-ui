@@ -147,6 +147,40 @@ TestCase {
         noneOverTheSides(view)
     }
 
+    // How a batch ended, in words, red only when an app failed: the person's
+    // own Cancel is no failure.
+    function test_a_batch_says_how_it_ended_data() {
+        const ends = [
+            { state: "done", total: 2, done: 2, failed: 0, cancelled: 0, red: false,
+              says: "Installed 2 of 2" },
+            { state: "done", total: 2, done: 1, failed: 0, cancelled: 1, red: false,
+              says: "Installed 1 of 2 · 1 cancelled" },
+            { state: "failed", total: 2, done: 1, failed: 1, cancelled: 0, red: true,
+              says: "Installed 1 of 2 · 1 not installed" },
+            { state: "failed", total: 20, done: 0, failed: 10, cancelled: 10, red: true,
+              says: "Installed 0 of 20 · 10 not installed · 10 cancelled" },
+        ]
+        const out = []
+        for (const w of [360, 1280])
+            for (const end of ends) out.push({ tag: w + " " + end.says, width: w, end: end })
+        return out
+    }
+    function test_a_batch_says_how_it_ended(data) {
+        const end = data.end
+        backend.batches = ({ [Rows.repo]: { state: end.state, total: end.total, done: end.done, failed: end.failed,
+                                            cancelled: end.cancelled, position: end.total, percent: 100, current: "" } })
+        const view = makeView(data.width)
+        const header = find(view, "appManager.section." + Rows.repo)
+        const progress = findChild(header, "appSection.progress")
+        verify(progress.visible)
+        compare(progress.text, end.says)
+        verify(Qt.colorEqual(progress.color, end.red ? Theme.palette.error : Theme.palette.textSecondary))
+        verify(!findChild(header, "appSection.progressBar").visible)
+        verify(!progress.truncated)
+        verify(progress.y + progress.height <= header.height, "all its lines are in the header")
+        noneOverTheSides(view)
+    }
+
     // A dev build's notice, link and all, wraps (logos-basecamp#328).
     function test_a_dev_build_fits_data() {
         return [360, 390, 700, 1280].map(w => ({ tag: String(w), width: w }))

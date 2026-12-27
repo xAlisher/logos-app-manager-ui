@@ -1586,6 +1586,7 @@ TEST(a_batch_installs_its_apps_one_after_another) {
     CHECK_EQ(shown, (QStringList{"installing 1", "installing 2", "installing 3", "done 3", "gone"}));
 }
 
+// The person's Cancel in Basecamp's install dialog is no failure.
 TEST(a_batch_goes_on_after_one_is_cancelled_and_says_so) {
     App a;
     addApps(a, kMine, {"a_ui", "b_ui"});
@@ -1600,9 +1601,10 @@ TEST(a_batch_goes_on_after_one_is_cancelled_and_says_so) {
     a.basecamp.waiting.takeFirst()(approvingAll("", a.lastParams()));
     CHECK_SOON(answer->times == 1);
     b = lineOf(a, kMine);
-    CHECK_EQ(b.value("state").toString(), QStringLiteral("failed"));
+    CHECK_EQ(b.value("state").toString(), QStringLiteral("done"));
     CHECK_EQ(b.value("done").toInt(), 1);
-    CHECK_EQ(b.value("failed").toInt(), 1);
+    CHECK_EQ(b.value("cancelled").toInt(), 1);
+    CHECK_EQ(b.value("failed").toInt(), 0);
     CHECK_EQ(b.value("percent").toInt(), 100);
     // The answer tells a cancel from a failure.
     CHECK(answer->ok);
@@ -1677,7 +1679,7 @@ TEST(a_batch_waits_for_a_repository_just_added) {
     CHECK_EQ(lineOf(a, kMine).value("failed").toInt(), 0);   // ghost_ui is counted when its turn comes
     a.basecamp.waiting.takeFirst()(fakes::refuse("cancelled"));
     CHECK_SOON(answer->times == 1);
-    CHECK_EQ(lineOf(a, kMine).value("failed").toInt(), 2);
+    CHECK_EQ(lineOf(a, kMine).value("failed").toInt(), 1);
     CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("cancelled"));
     CHECK_EQ(answer->outcomeOf("ghost_ui"), QStringLiteral("not_listed"));
 }

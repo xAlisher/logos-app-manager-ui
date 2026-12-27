@@ -144,8 +144,9 @@ public:
     // there, installed one after another so Basecamp is asked about one at a
     // time. Each still asks Basecamp, which answers those its dialog approved.
     // Per repository URL: {state: "installing"|"done"|"failed", total, done,
-    // failed, current, percent}. A batch that installed everything goes after
-    // the clear delay; one that didn't stays until the next for that
+    // failed, cancelled, current, position, percent}; "failed" when an app
+    // failed, not when the person cancelled one. A batch without a failure
+    // goes after the clear delay; one with stays until the next for that
     // repository.
     QVariantMap batches() const;
     static constexpr int kMaxBatch = 20;
@@ -208,6 +209,7 @@ private:
         int next = 0;
         int done = 0;
         int failed = 0;
+        int cancelled = 0;
         QString current;
         bool running = true;
         quint64 serial = 0;

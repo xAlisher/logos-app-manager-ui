@@ -58,6 +58,14 @@ QStringList missingOf(const QVariantList& dependencies)
     return missing;
 }
 
+// One app's end, as a batch's answer has it.
+QVariantMap batchResult(const QString& name, const char* outcome, const QString& error = {})
+{
+    return {{QStringLiteral("name"), name},
+            {QStringLiteral("outcome"), QString::fromLatin1(outcome)},
+            {QStringLiteral("error"), error}};
+}
+
 }  // namespace
 
 AppManager::AppManager(QObject* parent)
@@ -149,14 +157,11 @@ void AppManager::setModules(PackageModules* packages, InstallModules* installs, 
                 for (auto it = m_batches.begin(); it != m_batches.end(); ++it) {
                     if (it->current != name) continue;
                     it->current.clear();
-                    if (outcome == Installer::Outcome::Done) ++it->done;
-                    else ++it->failed;
-                    it->results << QVariantMap{
-                        {QStringLiteral("name"), name},
-                        {QStringLiteral("outcome"), outcome == Installer::Outcome::Done ? QStringLiteral("installed")
-                                                    : outcome == Installer::Outcome::Cancelled
-                                                        ? QStringLiteral("cancelled") : QStringLiteral("failed")},
-                        {QStringLiteral("error"), error.left(kMaxResultError)}};
+                    const bool done = outcome == Installer::Outcome::Done;
+                    const bool cancelled = outcome == Installer::Outcome::Cancelled;
+                    ++(done ? it->done : cancelled ? it->cancelled : it->failed);
+                    it->results << batchResult(name, done ? "installed" : cancelled ? "cancelled" : "failed",
+                                               error.left(kMaxResultError));
                     const QString repositoryUrl = it.key();
                     QTimer::singleShot(0, this, [this, repositoryUrl] { runBatch(repositoryUrl); });
                     emit batchesChanged();
@@ -573,14 +578,9 @@ void AppManager::runBatch(const QString& repositoryUrl)
     while (it->next < it->names.size()) {
         const QString name = it->names.at(it->next++);
         const int row = m_model->rowOf(name, repositoryUrl);
-        const auto result = [&it, &name](const char* outcome) {
-            it->results << QVariantMap{{QStringLiteral("name"), name},
-                                       {QStringLiteral("outcome"), QString::fromLatin1(outcome)},
-                                       {QStringLiteral("error"), QString()}};
-        };
         if (row < 0) {
             ++it->failed;
-            result("not_listed");
+            it->results << batchResult(name, "not_listed");
             continue;
         }
         const QVariantMap r = m_model->rowAt(row);
@@ -588,12 +588,12 @@ void AppManager::runBatch(const QString& repositoryUrl)
         // already is left as it is: a batch installs, never upgrades.
         if (!isApp(r) || !fromEnabledSource(r)) {
             ++it->failed;
-            result("unavailable");
+            it->results << batchResult(name, "unavailable");
             continue;
         }
         if (isInstalledRow(r)) {
             ++it->done;
-            result("installed_already");
+            it->results << batchResult(name, "installed_already");
             continue;
         }
         it->current = name;   // before install(): its finished() may come at once
@@ -604,11 +604,11 @@ void AppManager::runBatch(const QString& repositoryUrl)
         // It can't be installed here (no build for this system, or busy).
         it->current.clear();
         ++it->failed;
-        result("unavailable");
+        it->results << batchResult(name, "unavailable");
     }
     it->running = false;
-    qInfo().noquote() << "AppManager: batch from" << repositoryUrl << "ended:" << it->done
-                      << "installed," << it->failed << "not";
+    qInfo().noquote() << "AppManager: batch from" << repositoryUrl << "ended:" << it->done << "installed,"
+                      << it->failed << "not," << it->cancelled << "cancelled";
     emit batchesChanged();
     // Basecamp's request is answered now, with what became of each.
     if (const Respond respond = std::exchange(it->respond, {}))
@@ -640,16 +640,18 @@ QVariantMap AppManager::batches() const
                 if (all > 0) fraction = 0.9 * double(std::min(got, all)) / double(all);
             }
         }
-        const int percent = total > 0 ? int(100.0 * (b.done + b.failed + fraction) / total) : 0;
+        const int ended = b.done + b.failed + b.cancelled;
+        const int percent = total > 0 ? int(100.0 * (ended + fraction) / total) : 0;
         out.insert(it.key(), QVariantMap{
             {QStringLiteral("state"), b.running ? QStringLiteral("installing")
                                      : b.failed > 0 ? QStringLiteral("failed") : QStringLiteral("done")},
             {QStringLiteral("total"), total},
             {QStringLiteral("done"), b.done},
             {QStringLiteral("failed"), b.failed},
+            {QStringLiteral("cancelled"), b.cancelled},
             {QStringLiteral("current"), b.current},
             // The one being installed, counted from 1, for "Installing 2 of 3".
-            {QStringLiteral("position"), std::min(total, b.done + b.failed + 1)},
+            {QStringLiteral("position"), std::min(total, ended + 1)},
             {QStringLiteral("percent"), std::clamp(percent, 0, 100)},
         });
     }

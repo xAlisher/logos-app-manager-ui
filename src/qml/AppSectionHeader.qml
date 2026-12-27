@@ -13,7 +13,8 @@ ColumnLayout {
     property int count: 0
     property bool first: false
     // This repository's batch from Basecamp's link dialog, or undefined:
-    // {state, total, done, failed, position, percent} (AppManager::batches()).
+    // {state, total, done, failed, cancelled, position, percent}
+    // (AppManager::batches()).
     property var progress: undefined
 
     spacing: 0
@@ -29,9 +30,10 @@ ColumnLayout {
             const p = root.progress
             if (d.installing)
                 return qsTr("Installing %1 of %2 · %3%").arg(p.position).arg(p.total).arg(p.percent)
-            if (p.failed > 0)
-                return qsTr("Installed %1 of %2 · %3 not installed").arg(p.done).arg(p.total).arg(p.failed)
-            return qsTr("Installed %1 of %2").arg(p.done).arg(p.total)
+            const parts = [qsTr("Installed %1 of %2").arg(p.done).arg(p.total)]
+            if (p.failed > 0) parts.push(qsTr("%1 not installed").arg(p.failed))
+            if (p.cancelled > 0) parts.push(qsTr("%1 cancelled").arg(p.cancelled))
+            return parts.join(" · ")
         }
     }
 
@@ -87,7 +89,7 @@ ColumnLayout {
         LogosText {
             objectName: "appSection.progress"
             text: d.progressText()
-            elide: Text.ElideRight
+            wrapMode: Text.Wrap
             Layout.fillWidth: true
             font.pixelSize: Theme.typography.secondaryText
             color: d.hasProgress && !d.installing && root.progress.failed > 0
