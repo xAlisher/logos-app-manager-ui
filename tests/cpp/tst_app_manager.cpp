@@ -1781,6 +1781,27 @@ TEST(a_batch_from_a_repository_turned_off_installs_nothing) {
     CHECK(a.changes().isEmpty());
 }
 
+// Its details open with an older version and an optional package picked: the
+// batch asks for what Basecamp's link dialog showed.
+TEST(a_batch_leaves_out_what_the_open_details_picked) {
+    App a;
+    a.modules.catalog = {withOlderVersion(offering(app(kMine, "a_ui", "2.0.0", "A2", {dep("signer")}), {"extra"}),
+                                          "1.0.0", "A1"),
+                         withOlderVersion(catalogRow(kMine, "signer", "2.0.0", "S2", {}, kHere, "core"),
+                                          "1.0.0", "S1"),
+                         catalogRow(kMine, "extra", "1.0.0", "E", {}, kHere, "core")};
+    a.manager.load();
+    a.manager.showDetails("a_ui", kMine);
+    a.manager.selectVersion("a_ui", kMine, "1.0.0");
+    a.manager.selectVersion("signer", kMine, "1.0.0");
+    a.manager.setOptional("extra", false);
+    shellAsksBatch(a, kMine, {"a_ui"});
+    CHECK_EQ(namesAsked(a), QStringList{"a_ui"});
+    CHECK_EQ(a.lastParams().value("version").toString(), QStringLiteral("2.0.0"));
+    CHECK(!a.lastParams().contains("versions"));
+    CHECK(!a.lastParams().contains("optional"));
+}
+
 // apps.install keeps its own contract: one app, answered at once, with no
 // result. Names it carries besides are not a batch.
 TEST(apps_install_with_names_is_still_one_app) {

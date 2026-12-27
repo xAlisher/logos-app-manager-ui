@@ -361,10 +361,17 @@ int AppManager::repositoryCount() const
 
 bool AppManager::install(const QString& name, const QString& repositoryUrl)
 {
+    return startInstall(name, repositoryUrl, true);
+}
+
+bool AppManager::startInstall(const QString& name, const QString& repositoryUrl, bool withPicks)
+{
     if (!m_installer || name == kShell) return false;
     const int row = rowOf(name, repositoryUrl);
     if (row < 0) return false;
-    const QVariantMap r = m_model->rowAt(row);
+    QVariantMap r = m_model->rowAt(row);
+    // The app's own version is picked on its row.
+    if (!withPicks) logos::installer::selectVersion(r, 0);
     if (!isApp(r) || !fromEnabledSource(r)) return false;
     const QString repo = str(r, "repositoryUrl");
     // Installed from a file: no repository to install from.
@@ -383,7 +390,7 @@ bool AppManager::install(const QString& name, const QString& repositoryUrl)
     const bool onDisk = isInstalledRow(r);
     const bool canInstall = installableHere(r);
     const InstallStatus own = installStatusOf(onDisk, installedVersion, installedHash, version, hash);
-    const QVariantMap choices = choicesFor(name, repo);
+    const QVariantMap choices = withPicks ? choicesFor(name, repo) : QVariantMap();
     switch (resolveRowAction(onDisk, canInstall, own, installedVersion, installedHash, version, hash)) {
     case RowAction::Install:
         m_installer->install(name, version, repo, choices);
@@ -601,8 +608,8 @@ void AppManager::runBatch(const QString& repositoryUrl)
             it->results << batchResult(name, "installed_already");
             continue;
         }
-        it->current = name;   // before install(): its finished() may come at once
-        if (install(name, repositoryUrl)) {
+        it->current = name;   // before it starts: its finished() may come at once
+        if (startInstall(name, repositoryUrl, false)) {
             emit batchesChanged();
             return;
         }

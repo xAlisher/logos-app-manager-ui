@@ -203,6 +203,10 @@ private:
 
     int rowOf(const QString& name, const QString& repositoryUrl) const;
 
+    // install(), or without the open details' picks: the newest release and
+    // what it brings, as Basecamp's link dialog showed them.
+    bool startInstall(const QString& name, const QString& repositoryUrl, bool withPicks);
+
     struct Batch {
         QStringList names;
         int next = 0;
