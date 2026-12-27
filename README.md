@@ -79,7 +79,34 @@ their own under it.
 | | |
 |---|---|
 | Asks Basecamp | `basecamp.packages.confirm_install`, `_upgrade`, `_uninstall` (from the backend); `basecamp.apps.launch` to open an app, `basecamp.repositories.manage` (from the view) |
-| Provides | Delivered to the backend through `intents_module`. `apps.install`: an app is asked for by name, and optionally `repositoryUrl`, the repository it was picked from. App Manager shows it from that repository when it lists it as an app, else from the first enabled repository that does. For Basecamp's own request (the person's click there, e.g. the Welcome page) it also installs it, Basecamp's approval first; for another app's, the person's own click on Install is what asks Basecamp. It answers once the app is shown, not when an install is done. `apps.install_batch` (Basecamp only, from its install-link dialog; any other requester gets `bad_request`): `repositoryUrl` and `names`, at most 20 apps of that repository the person ticked there. They install one after another, each still approved by Basecamp, with the batch's progress on the repository's title. An app installed already is left as it is, never upgraded. It answers when the batch is over, with `results`: `[{name, outcome, error}]` in the order tried, `outcome` one of `installed`, `failed`, `cancelled`, `not_listed`, `unavailable` (a module, a repository turned off, or no build here) or `installed_already`. A request it can't take answers at once: `bad_request` for a missing repository, no names or more than 20; `failed` while a batch for that repository runs, or when none of the names is listed within 30 s. `apps.search`: the page searches for the query. `packages.install` is Package Manager's |
+| Provides | Delivered to the backend through `intents_module`. `apps.install`: an app is asked for by name, and optionally `repositoryUrl`, the repository it was picked from. App Manager shows it from that repository when it lists it as an app, else from the first enabled repository that does. For Basecamp's own request (the person's click there, e.g. the Welcome page) it also installs it, Basecamp's approval first; for another app's, the person's own click on Install is what asks Basecamp. It answers once the app is shown, not when an install is done. `apps.install_batch`, for Basecamp only: below. `apps.search`: the page searches for the query. `packages.install` is Package Manager's |
+
+### `apps.install_batch`
+
+What Basecamp's install-link dialog sends once the person confirms there:
+`repositoryUrl` and `names`, 1 to 20 apps of that repository, each once.
+
+- They install one after another, each still approved by Basecamp, at its
+  newest release: what is picked in an app's open details isn't part of it. The
+  progress is on the repository's title, and so is how it ended, for a while.
+- An app installed already is left as it is, never upgraded. One already
+  installing counts with how that install ends.
+- It starts once a load has read the repository, which may just have been
+  added.
+- It answers when it is over, with `results`: a `{name, outcome, error}` for
+  each name, in the order tried. `outcome` is `installed`,
+  `installed_already`, `failed` (`error` says why), `cancelled` (by the person,
+  in Basecamp's install dialog), `not_listed`, or `unavailable` (a module, a
+  repository turned off, or no build here).
+- `intents_module` stops waiting for an answer after 10 minutes. So a batch
+  still running after 9, or when App Manager is unloaded, is answered then:
+  what is done so far, `cancelled` for the apps not started, which then don't
+  start, and `failed` for the one under way. Nothing calls that one off, so it
+  may still install; its `error` says to check.
+- What it can't take, it refuses at once: `bad_request` for another requester
+  than Basecamp, no repository, no names, more than 20, or an empty or repeated
+  one; `failed` while it still owes that repository's last batch an answer. It
+  also answers `failed` when the repository isn't listed within 30 s.
 
 ## Build and test
 
