@@ -1951,6 +1951,90 @@ TEST(a_batch_leaves_out_what_the_open_details_picked) {
     CHECK(!a.lastParams().contains("optional"));
 }
 
+// Basecamp's request ends at 10 minutes whatever happens, so the batch is
+// answered before: nothing it calls cancelled installs after.
+TEST(a_batch_that_runs_too_long_is_answered_and_starts_no_more) {
+    App a;
+    addApps(a, kMine, {"a_ui", "b_ui", "c_ui", "d_ui"});
+    a.basecamp.decide = approvingAll;
+    a.modules.downloadsWait = true;
+    // Long enough that a_ui below never races it on a busy runner.
+    a.manager.setBatchAnswerTimeout(1000);
+    a.manager.load();
+    const auto answer = shellAsksBatch(a, kMine, {"a_ui", "b_ui", "c_ui", "d_ui"});
+    a.modules.downloadAnswers.takeFirst()();
+    CHECK_SOON(namesAsked(a) == (QStringList{"a_ui", "b_ui"}));
+    CHECK_EQ(answer->times, 0);
+    CHECK_SOON(answer->times == 1);
+    CHECK(answer->ok);
+    CHECK_EQ(answer->results.size(), 4);
+    CHECK_EQ(answer->outcomeOf("a_ui"), QStringLiteral("installed"));
+    // Under way: nothing calls it off, so it isn't called cancelled.
+    CHECK_EQ(answer->outcomeOf("b_ui"), QStringLiteral("failed"));
+    CHECK(!answer->errorOf("b_ui").isEmpty());
+    CHECK_EQ(answer->outcomeOf("c_ui"), QStringLiteral("cancelled"));
+    CHECK_EQ(answer->outcomeOf("d_ui"), QStringLiteral("cancelled"));
+    // The line follows the last one to its end.
+    CHECK_EQ(lineOf(a, kMine).value("state").toString(), QStringLiteral("installing"));
+    CHECK_EQ(lineOf(a, kMine).value("position").toInt(), 2);
+    a.modules.downloadsWait = false;
+    a.modules.downloadAnswers.takeFirst()();
+    CHECK_SOON(lineOf(a, kMine).value("state").toString() == QLatin1String("done"));
+    CHECK_EQ(lineOf(a, kMine).value("done").toInt(), 2);
+    CHECK_EQ(lineOf(a, kMine).value("cancelled").toInt(), 2);
+    SPIN(20);
+    CHECK_EQ(a.changes(), (QStringList{"install a_ui", "install b_ui"}));
+    CHECK_EQ(namesAsked(a), (QStringList{"a_ui", "b_ui"}));
+    CHECK_EQ(answer->times, 1);
+}
+
+// The link again for what was left: it isn't kept out by the one app of the
+// answered batch that is still installing, and takes that one's outcome.
+TEST(a_batch_after_one_answered_early_goes_on_from_there) {
+    App a;
+    addApps(a, kMine, {"a_ui", "b_ui"});
+    a.basecamp.decide = approvingAll;
+    a.modules.downloadsWait = true;
+    a.manager.setBatchAnswerTimeout(10);
+    a.manager.load();
+    const auto first = shellAsksBatch(a, kMine, {"a_ui", "b_ui"});
+    CHECK_SOON(first->times == 1);
+    CHECK_EQ(first->outcomeOf("b_ui"), QStringLiteral("cancelled"));
+    a.manager.setBatchAnswerTimeout(60 * 1000);
+    const auto second = shellAsksBatch(a, kMine, {"a_ui", "b_ui"});
+    CHECK_EQ(second->times, 0);
+    a.modules.downloadsWait = false;
+    a.modules.downloadAnswers.takeFirst()();
+    CHECK_SOON(second->times == 1);
+    CHECK_EQ(second->outcomeOf("a_ui"), QStringLiteral("installed"));
+    CHECK_EQ(second->outcomeOf("b_ui"), QStringLiteral("installed"));
+    CHECK_EQ(first->times, 1);
+}
+
+// Unloaded in the middle of one: Basecamp is told at once, not left waiting.
+TEST(batches_are_answered_when_app_manager_goes) {
+    auto a = std::make_unique<App>();
+    addApps(*a, kMine, {"a_ui", "b_ui", "c_ui"});
+    a->basecamp.decide = approvingAll;
+    a->modules.downloadsWait = true;
+    a->manager.load();
+    const auto running = shellAsksBatch(*a, kMine, {"a_ui", "b_ui", "c_ui"});
+    const auto waiting = shellAsksBatch(*a, QStringLiteral("https://just-added"), {"n_ui"});
+    a->modules.downloadAnswers.takeFirst()();
+    CHECK_SOON(namesAsked(*a) == (QStringList{"a_ui", "b_ui"}));
+    CHECK_EQ(running->times, 0);
+    CHECK_EQ(waiting->times, 0);
+    a.reset();
+    CHECK_EQ(running->times, 1);
+    CHECK(running->ok);
+    CHECK_EQ(running->outcomeOf("a_ui"), QStringLiteral("installed"));
+    CHECK_EQ(running->outcomeOf("b_ui"), QStringLiteral("failed"));
+    CHECK_EQ(running->outcomeOf("c_ui"), QStringLiteral("cancelled"));
+    CHECK_EQ(waiting->times, 1);
+    CHECK(!waiting->ok);
+    CHECK_EQ(waiting->error, QStringLiteral("failed"));
+}
+
 // apps.install keeps its own contract: one app, answered at once, with no
 // result. Names it carries besides are not a batch.
 TEST(apps_install_with_names_is_still_one_app) {

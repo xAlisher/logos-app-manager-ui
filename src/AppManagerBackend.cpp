@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
+#include <QTimer>
 
 using appmanager::AppManager;
 
@@ -19,6 +20,9 @@ namespace {
 // intents_module answers a request or a result at once; the person's answer
 // comes later, as settled.
 constexpr int kIntentCallMs = 10 * 1000;
+
+// How long unloading waits for the answers it sends to go out.
+constexpr int kUnloadAnswerMs = 2 * 1000;
 
 }  // namespace
 
@@ -109,17 +113,19 @@ void AppManagerBackend::onContextReady()
                                 Timeout(kIntentCallMs));
         },
         this);
-    m_respond = [intents](const QString& dispatch, bool ok, const QString& error,
-                          const QVariantMap& result) mutable {
+    QPointer<AppManagerBackend> self(this);
+    m_respond = [self, intents](const QString& dispatch, bool ok, const QString& error,
+                                const QVariantMap& result) mutable {
         const QString data = QString::fromUtf8(
             QJsonDocument(QJsonObject::fromVariantMap(result)).toJson(QJsonDocument::Compact));
-        intents.respondAsync(dispatch, ok, data, error, [](const QString&) {},
-                             Timeout(kIntentCallMs));
+        if (self) ++self->m_responding;
+        intents.respondAsync(dispatch, ok, data, error, [self](const QString&) {
+            if (self && --self->m_responding == 0 && self->m_unloading) self->unloadFinished();
+        }, Timeout(kIntentCallMs));
     };
 
     // Events can arrive off this thread, and no module may be called from
     // inside one: each is handled from the event loop.
-    QPointer<AppManagerBackend> self(this);
     auto later = [self](std::function<void(AppManagerBackend*)> handle) {
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, handle] {
             if (self && self->m_manager) handle(self.data());
@@ -174,6 +180,17 @@ void AppManagerBackend::onContextReady()
     });
 
     m_manager->load();
+}
+
+LogosShutdown AppManagerBackend::aboutToUnload()
+{
+    // By the destructor, no call reaches intents_module any more.
+    m_manager->endBatches();
+    if (m_responding == 0) return LogosShutdown::Synchronous;
+    m_unloading = true;
+    // With the whole of Basecamp closing, nobody may be there to take them.
+    QTimer::singleShot(kUnloadAnswerMs, this, [this] { unloadFinished(); });
+    return LogosShutdown::Asynchronous;
 }
 
 QString AppManagerBackend::deliver(const QString& dispatch, const QString& intent,

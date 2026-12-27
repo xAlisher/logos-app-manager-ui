@@ -49,6 +49,11 @@ public:
     void selectVersion(QString name, QString repositoryUrl, QString version) override;
     void setOptional(QString name, bool selected) override;
 
+protected:
+    // Basecamp's batches are answered while intents_module can still be
+    // called; the host waits, a little, for that.
+    LogosShutdown aboutToUnload() override;
+
 private:
     void mirror();
 
@@ -58,4 +63,8 @@ private:
     // intents_module's respond(dispatch, ok, data, error): `data` is the
     // intent's result as JSON, `{}` but for apps.install_batch's {results}.
     std::function<void(const QString& dispatch, bool ok, const QString& error, const QVariantMap& result)> m_respond;
+    // Its calls intents_module hasn't replied to; and whether unloading waits
+    // for them.
+    int m_responding = 0;
+    bool m_unloading = false;
 };

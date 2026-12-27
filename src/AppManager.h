@@ -131,8 +131,9 @@ public:
     // else the first repository that does, and for Basecamp's own request
     // (`requester` main_ui), the person's click there, install() too;
     // apps.search {query}, the page searching for it; apps.install_batch
-    // {repositoryUrl, names}, only from Basecamp, answered when the batch is
-    // over with {results} (below). False for an intent it doesn't provide.
+    // {repositoryUrl, names}, only from Basecamp, answered with {results} when
+    // the batch is over, or has run too long (below). False for an intent it
+    // doesn't provide.
     using Respond = std::function<void(bool ok, const QString& error, const QVariantMap& result)>;
     static bool provides(const QString& intent);
     bool deliver(const QString& intent, const QVariantMap& params, const QString& requester,
@@ -150,12 +151,22 @@ public:
     // it did, goes after the clear delay.
     QVariantMap batches() const;
     static constexpr int kMaxBatch = 20;
+    // intents_module gives up on a request it delivered after 10 minutes. A
+    // batch still running then is answered before: what is done so far, and
+    // "cancelled" for the apps not started, which then don't start.
+    static constexpr int kBatchAnswerMs = 9 * 60 * 1000;
     // How much of an install's error a batch's answer carries.
     static constexpr int kMaxResultError = 2000;
-    // For tests: how long a batch waits for its repository to be listed, and
-    // how long a finished one stays.
+    // For tests: how long a batch waits for its repository to be listed, how
+    // long until it is answered whatever it has done, and how long a finished
+    // one stays.
     void setBatchWaitTimeout(int ms) { m_batchWaitMs = ms; }
+    void setBatchAnswerTimeout(int ms) { m_batchAnswerMs = ms; }
     void setBatchClearDelay(int ms) { m_batchClearMs = ms; }
+    // App Manager is being unloaded: each batch is answered now, with what is
+    // done so far; one still waiting for its repository, "failed". The
+    // destructor does it too.
+    void endBatches();
 
     void showDetails(const QString& name, const QString& repositoryUrl);
     void closeDetails();
@@ -222,8 +233,9 @@ private:
         QString current;
         bool running = true;
         quint64 serial = 0;
-        // Basecamp's request, answered when the batch is over with `results`:
-        // [{name, outcome, error}] in the order they were tried.
+        // Basecamp's request, until it is answered with `results`: [{name,
+        // outcome, error}] in the order they were tried. Once it is, no more
+        // of its apps start.
         Respond respond;
         QVariantList results;
     };
@@ -240,6 +252,8 @@ private:
     void beginBatch(PendingBatch taken);
     void runBatch(const QString& repositoryUrl);
     void runBatches();
+    // Answers `batch` with it still running.
+    static void answerBatch(Batch& batch);
     // Those whose repository is listed begin; `deadline`: the one that has
     // waited long enough, by its serial.
     void takePendingBatches(quint64 deadline = 0);
@@ -247,6 +261,7 @@ private:
     QList<PendingBatch> m_pendingBatches;
     quint64 m_batchSerial = 0;
     int m_batchWaitMs = 30 * 1000;
+    int m_batchAnswerMs = kBatchAnswerMs;
     int m_batchClearMs = 10 * 1000;
     // `name`'s details, from `repositoryUrl` when it has it as an app, else
     // the first repository that does, and with `install`, install() too.

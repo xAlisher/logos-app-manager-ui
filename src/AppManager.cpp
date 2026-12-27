@@ -117,7 +117,10 @@ AppManager::AppManager(QObject* parent)
     connect(m_model, &QAbstractItemModel::modelReset, this, follow);
 }
 
-AppManager::~AppManager() = default;
+AppManager::~AppManager()
+{
+    endBatches();
+}
 
 void AppManager::setModules(PackageModules* packages, InstallModules* installs, Consent* consent)
 {
@@ -541,21 +544,31 @@ bool AppManager::deliverBatch(const QVariantMap& params, const QString& requeste
         respond(false, QStringLiteral("bad_request"), {});
         return true;
     }
-    // One at a time per repository, so its count says what it means.
-    if (m_batches.contains(repositoryUrl) && m_batches.value(repositoryUrl).running) {
+    // One at a time per repository, so its count says what it means. One
+    // already answered, its last app still installing, gives way.
+    bool taken = false;
+    if (const auto running = m_batches.constFind(repositoryUrl); running != m_batches.cend())
+        taken = bool(running->respond);
+    for (const PendingBatch& p : std::as_const(m_pendingBatches)) taken = taken || p.repositoryUrl == repositoryUrl;
+    if (taken) {
         respond(false, QStringLiteral("failed"), {});
         return true;
     }
-    for (const PendingBatch& p : std::as_const(m_pendingBatches))
-        if (p.repositoryUrl == repositoryUrl) {
-            respond(false, QStringLiteral("failed"), {});
-            return true;
-        }
     // The repository was just added: the list may not have it yet. It waits
     // for a load that does, or for the deadline.
     const quint64 serial = ++m_batchSerial;
     m_pendingBatches.append({serial, repositoryUrl, names, std::move(respond)});
     QTimer::singleShot(m_batchWaitMs, this, [this, serial] { takePendingBatches(serial); });
+    // From now, not from when it begins: so does intents_module count.
+    QTimer::singleShot(m_batchAnswerMs, this, [this, serial] {
+        for (auto it = m_batches.begin(); it != m_batches.end(); ++it) {
+            if (it->serial != serial) continue;
+            const QString repositoryUrl = it.key();
+            answerBatch(*it);
+            runBatch(repositoryUrl);
+            return;
+        }
+    });
     takePendingBatches();
     return true;
 }
@@ -622,6 +635,11 @@ void AppManager::runBatch(const QString& repositoryUrl)
     if (it == m_batches.end() || !it->running || !it->current.isEmpty()) return;
     while (it->next < it->names.size()) {
         const QString name = it->names.at(it->next++);
+        // Basecamp was told already that these didn't start (answerBatch()).
+        if (!it->respond) {
+            ++it->cancelled;
+            continue;
+        }
         const int row = m_model->rowOf(name, repositoryUrl);
         if (row < 0) {
             ++it->failed;
@@ -671,17 +689,38 @@ void AppManager::runBatch(const QString& repositoryUrl)
     it->running = false;
     qInfo().noquote() << "AppManager: batch from" << repositoryUrl << "ended:" << it->done << "installed,"
                       << it->failed << "not," << it->cancelled << "cancelled";
-    emit batchesChanged();
-    // Basecamp's request is answered now, with what became of each.
-    if (const Respond respond = std::exchange(it->respond, {}))
-        respond(true, {}, {{QStringLiteral("results"), it->results}});
     const quint64 serial = it->serial;
     QTimer::singleShot(m_batchClearMs, this, [this, repositoryUrl, serial] {
         const auto b = m_batches.find(repositoryUrl);
-        if (b == m_batches.end() || b->serial != serial || b->running) return;
+        if (b == m_batches.end() || b->serial != serial) return;
         m_batches.erase(b);
         emit batchesChanged();
     });
+    emit batchesChanged();
+    // Basecamp's request is answered now, with what became of each.
+    answerBatch(*it);
+}
+
+void AppManager::answerBatch(Batch& batch)
+{
+    const Respond respond = std::exchange(batch.respond, {});
+    if (!respond) return;
+    QVariantList results = batch.results;
+    // An install asked for can't be called off, so it may still succeed.
+    if (!batch.current.isEmpty())
+        results << batchResult(batch.current, "failed",
+                               QStringLiteral("It wasn't finished when App Manager had to answer; "
+                                              "check whether it is installed before retrying."));
+    for (int i = batch.next; i < batch.names.size(); ++i) results << batchResult(batch.names.at(i), "cancelled");
+    respond(true, {}, {{QStringLiteral("results"), results}});
+}
+
+void AppManager::endBatches()
+{
+    QHash<QString, Batch> batches = std::exchange(m_batches, {});
+    for (Batch& b : batches) answerBatch(b);
+    const QList<PendingBatch> pending = std::exchange(m_pendingBatches, {});
+    for (const PendingBatch& p : pending) p.respond(false, QStringLiteral("failed"), {});
 }
 
 QVariantMap AppManager::batches() const
