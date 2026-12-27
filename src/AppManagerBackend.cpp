@@ -196,7 +196,7 @@ LogosShutdown AppManagerBackend::aboutToUnload()
 QString AppManagerBackend::deliver(const QString& dispatch, const QString& intent,
                                    const QString& paramsJson, const QString& requester)
 {
-    if (!m_respond || !AppManager::provides(intent)) return QStringLiteral("{\"ok\":false}");
+    if (!m_respond || m_unloading || !AppManager::provides(intent)) return QStringLiteral("{\"ok\":false}");
     const QVariantMap params = QJsonDocument::fromJson(paramsJson.toUtf8()).object().toVariantMap();
     // Answered now; the work waits for the event loop, where a module may be called.
     QPointer<AppManagerBackend> self(this);
