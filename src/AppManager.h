@@ -224,6 +224,10 @@ private:
     bool isRequested(const QString& name) const;
     // Asked for, or on its way because another app needs it.
     bool isComing(const QString& name) const;
+    // With no install under way, a row still on its way is a leftover: the plan
+    // of an install that failed also brought an app whose own was cancelled.
+    // Left there, it would say Installing, and refuse an install, for good.
+    void clearLeftovers();
 
     struct Batch {
         QStringList names;

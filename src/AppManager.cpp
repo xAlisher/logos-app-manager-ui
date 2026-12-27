@@ -160,6 +160,7 @@ void AppManager::setModules(PackageModules* packages, InstallModules* installs, 
                 // fail with nothing installed.
                 if (!m_detailsName.isEmpty()) readTrustedKeys();
                 const QString repositoryUrl = m_requests.take(name);
+                clearLeftovers();
                 emit finished(name, static_cast<int>(outcome), error);
                 if (m_batches.isEmpty()) return;
                 const auto batch = m_batches.find(repositoryUrl);
@@ -691,6 +692,14 @@ bool AppManager::isRequested(const QString& name) const
 bool AppManager::isComing(const QString& name) const
 {
     return isRequested(name) || m_progress->isInFlight(name);
+}
+
+void AppManager::clearLeftovers()
+{
+    if (!m_requests.isEmpty()) return;
+    const QStringList names = m_progress->activeNames();
+    for (const QString& name : names)
+        if (m_progress->isInFlight(name)) m_progress->clear(name);
 }
 
 void AppManager::answerBatch(Batch& batch)

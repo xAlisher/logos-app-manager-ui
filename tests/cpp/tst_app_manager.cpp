@@ -1891,6 +1891,31 @@ TEST(a_batch_waits_for_an_app_another_install_brings) {
     }
 }
 
+// y_ui is asked for, z_ui's plan brings it too, the person cancels y_ui, and
+// then z_ui fails: nothing brings it any more, so the batch asks for it.
+TEST(a_batch_does_not_wait_for_an_app_nothing_brings_any_more) {
+    App a;
+    addApps(a, kMine, {"y_ui", "z_ui"});
+    a.modules.served.remove("z_ui@1.0.0");
+    a.modules.downloadsWait = true;
+    a.manager.load();
+    CHECK(a.manager.install("z_ui", kMine));
+    CHECK(a.manager.install("y_ui", kMine));   // queued behind z_ui
+    CHECK_EQ(a.basecamp.waiting.size(), 2);
+    a.basecamp.waiting.takeFirst()(fakes::approve(
+        {{"plan", QVariantList{fakes::release(kMine, "y_ui", "1.0.0", "Y"),
+                               fakes::release(kMine, "z_ui", "1.0.0", "Z")}}}));
+    a.basecamp.waiting.takeFirst()(fakes::refuse("cancelled"));
+    const auto answer = shellAsksBatch(a, kMine, {"y_ui"});
+    CHECK_EQ(answer->times, 0);
+    a.basecamp.decide = approvingAll;
+    a.modules.downloadsWait = false;
+    a.modules.downloadAnswers.takeFirst()();
+    CHECK_SOON(answer->times == 1);
+    CHECK_EQ(answer->outcomeOf("y_ui"), QStringLiteral("installed"));
+    CHECK_SOON(lineOf(a, kMine).value("state").toString() == QLatin1String("done"));
+}
+
 // Two repositories with an app of the same name, a batch from each at once,
 // one of them refused by Basecamp: neither takes the other's result.
 TEST(two_batches_at_once_each_get_their_own_outcomes) {
