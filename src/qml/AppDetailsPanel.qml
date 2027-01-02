@@ -92,8 +92,9 @@ Rectangle {
         readonly property var changing: required.filter(p => p.found && !p.installing && changes(p.rowAction))
         readonly property var changingDeps: changing.filter(p => !p.subject)
         readonly property int installingCount: required.filter(p => p.installing).length
+        // On disk, whatever installing the app would do to it.
         readonly property int installedCount:
-            required.filter(p => p.found && !p.installing && p.rowAction === Types.RowAction.NoOp).length
+            required.filter(p => p.found && (p.installedVersion || "").length > 0).length
         // A package it needs no repository has, or at a version that doesn't
         // satisfy what asks for it: Basecamp would refuse the plan.
         readonly property var blocking: required.filter(p => !p.found || p.conflict === true)

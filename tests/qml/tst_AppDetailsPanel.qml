@@ -436,7 +436,7 @@ TestCase {
             pkg("keys", { installedVersion: "1.0.0", rowAction: Types.RowAction.NoOp }),
             pkg("crypto", { installedVersion: "0.1.0", version: "0.2.0", rowAction: Types.RowAction.Upgrade }),
         ]))
-        compare(find(page, "appManager.details.packagesCount").text, "1 / 4")
+        compare(find(page, "appManager.details.packagesCount").text, "2 / 4")
         compare(stateOf(page, "wallet_ui"), "Install")
         const signer = find(page, "appManager.details.package.signer")
         compare(find(signer, "packageRow.name").text, "Signer")
@@ -464,6 +464,29 @@ TestCase {
         compare(find(page, "appManager.details.packagesCount").text, "1 / 2")
         compare(find(page, "appManager.details.footer").text, "Wallet will be installed.")
         compare(find(page, "appManager.details.size").text, "2.0 MB")
+    }
+
+    // On disk is installed, whatever installing the app would do to it: an
+    // app that opens read "0 / 2" as soon as both its packages had an update (#17).
+    function test_an_installed_package_counts_whatever_would_change_it_data() {
+        return [
+            { tag: "upgrade", rowAction: Types.RowAction.Upgrade },
+            { tag: "downgrade", rowAction: Types.RowAction.Downgrade },
+            { tag: "reinstall", rowAction: Types.RowAction.Reinstall },
+            { tag: "retry", rowAction: Types.RowAction.Retry },
+            { tag: "updating", rowAction: Types.RowAction.NoOp, installing: true },
+        ]
+    }
+    function test_an_installed_package_counts_whatever_would_change_it(data) {
+        const onDisk = { installedVersion: "0.2.0", version: "0.2.1", rowAction: data.rowAction,
+                         installing: data.installing === true }
+        const count = (packages) =>
+            find(makePage(wallet(packages, { installedVersion: "0.2.0" })), "appManager.details.packagesCount").text
+        compare(count([self(onDisk), pkg("signer", onDisk)]), "2 / 2")
+        // One that isn't on disk still doesn't, on its way or not.
+        compare(count([self(onDisk), pkg("signer")]), "1 / 2")
+        compare(count([self(onDisk), pkg("signer", { rowAction: Types.RowAction.NoOp, installing: true })]), "1 / 2")
+        compare(count([self(onDisk), pkg("signer", { found: false, rowAction: Types.RowAction.NotAvailable })]), "1 / 2")
     }
 
     function test_an_upgrade_says_from_what_to_what() {
